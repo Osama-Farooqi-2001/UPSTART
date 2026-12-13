@@ -1,0 +1,10 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+var cs = "Server=TF\\MSSQLSERVER02;Database=UPSTART;User Id=sa;Password=123;TrustServerCertificate=True;";
+await using var conn = new SqlConnection(cs);
+await conn.OpenAsync();
+await using var cmd = conn.CreateCommand();
+cmd.CommandText = "SELECT PasswordHash FROM SETUP_USERS_PERSONAL_MASTER WHERE UserName='khalid.ahmed'";
+var hash = (string)(await cmd.ExecuteScalarAsync())!;
+var hasher = new PasswordHasher<object>();
+Console.WriteLine(hasher.VerifyHashedPassword(new object(), hash, "Pakistan@123"));

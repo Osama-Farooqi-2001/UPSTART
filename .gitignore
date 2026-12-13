@@ -1,0 +1,42 @@
+## .NET
+**/bin/
+**/obj/
+**/.nuget-packages/
+**/packages/
+**/publish*/
+**/publish-monster/
+*.user
+*.suo
+.vs/
+*.publishSettings
+*.pubxml.user
+*.dll
+*.pdb
+*.exe
+!**/wwwroot/**/*.dll
+
+## Node / frontend
+**/node_modules/
+**/dist/
+**/.env
+**/.env.local
+**/.env.*.local
+
+## Secrets / local config (use Environment Variables on MonsterASP / Azure)
+**/appsettings.json
+**/appsettings.Development.json
+**/appsettings.Production.json
+**/*.pfx
+**/secrets.json
+
+## User uploads / private identity docs (never commit)
+**/App_Data/
+**/wwwroot/uploads/
+**/wwwroot/documents/
+**/private-uploads/
+
+## Logs / OS
+*.log
+logs/
+.DS_Store
+Thumbs.db

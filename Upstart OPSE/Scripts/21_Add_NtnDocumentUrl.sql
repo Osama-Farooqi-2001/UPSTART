@@ -1,0 +1,20 @@
+USE [UPSTART]
+GO
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+/*
+  Optional NTN certificate document path on PLATFORM_USER_PROFILES.
+  Safe to re-run.
+*/
+IF COL_LENGTH('dbo.PLATFORM_USER_PROFILES', 'NtnDocumentUrl') IS NULL
+BEGIN
+    ALTER TABLE dbo.PLATFORM_USER_PROFILES
+        ADD NtnDocumentUrl NVARCHAR(500) NULL;
+    PRINT 'Added PLATFORM_USER_PROFILES.NtnDocumentUrl';
+END
+ELSE
+BEGIN
+    PRINT 'PLATFORM_USER_PROFILES.NtnDocumentUrl already exists';
+END
+GO

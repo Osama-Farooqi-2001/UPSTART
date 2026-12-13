@@ -1,0 +1,10 @@
+root = true
+
+[*.cs]
+# Always require braces for if/else/for/while/etc.
+csharp_prefer_braces = true:warning
+dotnet_diagnostic.IDE0011.severity = warning
+
+# Keep existing indentation style
+indent_style = space
+indent_size = 4

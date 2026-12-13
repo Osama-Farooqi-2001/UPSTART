@@ -1,0 +1,6 @@
+-- Fixed marketplace platform fee (PKR 200) — stored for historical invoices.
+IF COL_LENGTH(N'dbo.ORDER_MASTER', N'PLATFORM_FEE_AMOUNT') IS NULL
+BEGIN
+    ALTER TABLE dbo.ORDER_MASTER ADD PLATFORM_FEE_AMOUNT DECIMAL(12, 2) NULL;
+END
+GO
