@@ -12,20 +12,27 @@ export function isUserVerified(user) {
   return status === "verified" || status === "approved";
 }
 
-const apiHost = import.meta.env.VITE_API_URL
-  ? String(import.meta.env.VITE_API_URL).replace(/\/$/, "")
-  : "";
+function resolveApiHost() {
+  if (import.meta.env.VITE_API_URL) {
+    return String(import.meta.env.VITE_API_URL).replace(/\/$/, "");
+  }
+  // Same-origin (Vercel /api + /uploads rewrites) when VITE_API_URL is unset.
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin.replace(/\/$/, "");
+  }
+  return "";
+}
 
 /** Turn relative API media paths into absolute URLs when needed. */
 export function resolveMediaUrl(url) {
-  if (!url || typeof url !== "string")
-  {
+  if (!url || typeof url !== "string") {
     return null;
   }
   const trimmed = url.trim();
   if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
     return trimmed;
   }
+  const apiHost = resolveApiHost();
   if (trimmed.startsWith("/") && apiHost) return `${apiHost}${trimmed}`;
   return trimmed;
 }

@@ -52,12 +52,21 @@ export default function ForgotPassword() {
 
     try {
       const result = await requestPasswordReset(trimmed);
+
+      // Backend returns 503 when otpSent is false; also guard soft failures.
+      if (result && result.otpSent === false) {
+        setError(
+          result.message ||
+            "Could not send a verification code. Email may be unavailable on the server."
+        );
+        return;
+      }
+
       const params = new URLSearchParams({
         email: result?.email || trimmed,
         purpose: "reset-password",
       });
-      if (result?.sessionId)
-      {
+      if (result?.sessionId) {
         params.set("sessionId", result.sessionId);
       }
       if (result?.expiresAtUtc) {
@@ -72,12 +81,18 @@ export default function ForgotPassword() {
       });
     } catch (err) {
       console.error("Password reset error:", err);
+      const timedOut =
+        err?.code === "ECONNABORTED" ||
+        /timeout/i.test(String(err?.message || ""));
       setError(
-        getApiErrorMessage(
-          err,
-          "Could not send a verification code. Check your email and try again."
-        )
+        timedOut
+          ? "Request timed out while contacting the server. Please try again."
+          : getApiErrorMessage(
+              err,
+              "Could not send a verification code. Check your email and try again."
+            )
       );
+    } finally {
       setLoading(false);
     }
   };

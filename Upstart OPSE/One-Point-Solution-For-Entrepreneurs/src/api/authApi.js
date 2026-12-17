@@ -122,7 +122,11 @@ export async function fetchCurrentUser() {
 
 /** Step 1 — email a 6-digit password-reset OTP. */
 export async function requestPasswordReset(email) {
-  const response = await API.post("/auth/forgot-password", { email: email.trim() });
+  const response = await API.post(
+    "/auth/forgot-password",
+    { email: email.trim() },
+    { timeout: 25000 }
+  );
   return response.data;
 }
 

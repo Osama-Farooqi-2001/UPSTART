@@ -72,8 +72,9 @@ namespace Upstart.Tests
                     new Upstart.Services.Search.Providers.CategorySearchEntityProvider(db)
                 },
                 Microsoft.Extensions.Options.Options.Create(new Upstart.Services.Search.SmartSearchOptions()));
-            var vendorSvc = new VendorProductService(db, roles, alerts, engine);
-            var marketSvc = new MarketplaceService(db, roles, alerts, engine);
+            var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+            var vendorSvc = new VendorProductService(db, roles, alerts, engine, config);
+            var marketSvc = new MarketplaceService(db, roles, alerts, engine, config);
             return (db, vendorSvc, marketSvc);
         }
 

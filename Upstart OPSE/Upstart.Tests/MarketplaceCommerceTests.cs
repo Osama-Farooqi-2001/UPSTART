@@ -134,7 +134,8 @@ namespace Upstart.Tests
             AddPaidSale(db, bestHigh, 7);
             await db.SaveChangesAsync();
 
-            var svc = new MarketplaceService(db, new NoopRoleService(), new NoopStockAlertService(), CreateSearchEngine(db));
+            var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+            var svc = new MarketplaceService(db, new NoopRoleService(), new NoopStockAlertService(), CreateSearchEngine(db), config);
 
             var relevant = await svc.BrowseAsync(new MarketplaceBrowseQuery { Sort = "MostRelevant" });
             Assert.Equal(new[] { "Yak Wool", "Zebra Bag", "Aardvark Mug" }, relevant.Items.Select(i => i.Name));
@@ -159,7 +160,7 @@ namespace Upstart.Tests
             db.MarketplaceItems.AddRange(cheapOld, priceyNew);
             await db.SaveChangesAsync();
 
-            var svc = new MarketplaceService(db, new NoopRoleService(), new NoopStockAlertService(), CreateSearchEngine(db));
+            var svc = new MarketplaceService(db, new NoopRoleService(), new NoopStockAlertService(), CreateSearchEngine(db), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
             Assert.Equal("Pricey New", (await svc.BrowseAsync(new MarketplaceBrowseQuery { Sort = "Newest" })).Items[0].Name);
             Assert.Equal("Cheap Old", (await svc.BrowseAsync(new MarketplaceBrowseQuery { Sort = "Oldest" })).Items[0].Name);
@@ -184,7 +185,7 @@ namespace Upstart.Tests
             db.MarketplaceItems.AddRange(phone, chips);
             await db.SaveChangesAsync();
 
-            var svc = new MarketplaceService(db, new NoopRoleService(), new NoopStockAlertService(), CreateSearchEngine(db));
+            var svc = new MarketplaceService(db, new NoopRoleService(), new NoopStockAlertService(), CreateSearchEngine(db), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 
             var byKeyword = await svc.BrowseAsync(new MarketplaceBrowseQuery { Search = "smartphone" });
             Assert.Single(byKeyword.Items);

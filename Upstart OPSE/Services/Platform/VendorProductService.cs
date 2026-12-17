@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Upstart.Constants;
 using Upstart.Entities;
 using Upstart.Helpers;
@@ -28,17 +29,20 @@ namespace Upstart.Services.Platform
         private readonly IRoleService _roleService;
         private readonly IStockAlertService _stockAlerts;
         private readonly IUniversalSearchEngine _searchEngine;
+        private readonly string? _publicApiBaseUrl;
 
         public VendorProductService(
             AppDbContext context,
             IRoleService roleService,
             IStockAlertService stockAlerts,
-            IUniversalSearchEngine searchEngine)
+            IUniversalSearchEngine searchEngine,
+            IConfiguration configuration)
         {
             _context = context;
             _roleService = roleService;
             _stockAlerts = stockAlerts;
             _searchEngine = searchEngine;
+            _publicApiBaseUrl = configuration["ApiSettings:BaseUrl"];
         }
 
         public async Task<PagedResultDto<VendorProductDto>> ListAsync(string actorUserId, VendorProductListQuery query)
@@ -1729,7 +1733,7 @@ namespace Upstart.Services.Platform
             UpdatedAt = DateTime.UtcNow
         };
 
-        private static VendorProductVariantDto MapVariantDto(ProductVariant v) => new()
+        private VendorProductVariantDto MapVariantDto(ProductVariant v) => new()
         {
             Id = v.Id,
             Name = v.Name,
@@ -1738,7 +1742,7 @@ namespace Upstart.Services.Platform
             SalePrice = v.SalePrice,
             Quantity = v.Quantity,
             IsActive = v.IsActive,
-            ImageUrl = v.ImageUrl,
+            ImageUrl = MediaUrlHelper.ToAbsolute(v.ImageUrl, _publicApiBaseUrl) ?? v.ImageUrl,
             AttributesJson = v.AttributesJson
         };
 
@@ -1943,7 +1947,7 @@ namespace Upstart.Services.Platform
             }).ToList();
         }
 
-        private static VendorProductDto Map(MarketplaceItem item,string? vendorName,bool includeSensitive,bool includeHistory)
+        private VendorProductDto Map(MarketplaceItem item,string? vendorName,bool includeSensitive,bool includeHistory)
         {
             var dto = new VendorProductDto
             {
@@ -2014,13 +2018,16 @@ namespace Upstart.Services.Platform
                     .Select(i => new VendorProductImageDto
                     {
                         Id = i.Id,
-                        ImageUrl = i.ImageUrl,
+                        ImageUrl = MediaUrlHelper.ToAbsolute(i.ImageUrl, _publicApiBaseUrl) ?? i.ImageUrl,
                         SortOrder = i.SortOrder,
                         IsFeatured = i.IsFeatured,
                         AltText = i.AltText
                     })
                     .ToList(),
-                ImageUrls = item.Images.OrderBy(i => i.SortOrder).Select(i => i.ImageUrl).ToList(),
+                ImageUrls = item.Images
+                    .OrderBy(i => i.SortOrder)
+                    .Select(i => MediaUrlHelper.ToAbsolute(i.ImageUrl, _publicApiBaseUrl) ?? i.ImageUrl)
+                    .ToList(),
                 Variants = item.Variants.Select(MapVariantDto).ToList()
             };
 

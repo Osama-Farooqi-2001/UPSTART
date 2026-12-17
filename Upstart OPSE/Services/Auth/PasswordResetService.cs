@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Upstart.Helpers;
 using Upstart.Models.Auth;
+using Upstart.Models.Email;
 using Upstart.Services.Email;
 
 namespace Upstart.Services.Auth
@@ -17,21 +18,31 @@ namespace Upstart.Services.Auth
         public const string PasswordSetupRequiredStatus = "PASSWORD_SETUP_REQUIRED";
 
         private readonly UserManager<ApplicationUser> _userManager;
-        private readonly IEmailService _emailService;
+        private readonly IBackgroundEmailQueue _emailQueue;
         private readonly ITemporaryCredentialService _temporaryCredentials;
         private readonly IPasswordHasher<ApplicationUser> _passwordHasher;
         private readonly AppDbContext _context;
         private readonly PasswordResetSettings _settings;
+        private readonly SmtpSettings _smtp;
         private readonly ILogger<PasswordResetService> _logger;
 
-        public PasswordResetService(UserManager<ApplicationUser> userManager,IEmailService emailService,ITemporaryCredentialService temporaryCredentials,IPasswordHasher<ApplicationUser> passwordHasher,AppDbContext context,IOptions<PasswordResetSettings> settings,ILogger<PasswordResetService> logger)
+        public PasswordResetService(
+            UserManager<ApplicationUser> userManager,
+            IBackgroundEmailQueue emailQueue,
+            ITemporaryCredentialService temporaryCredentials,
+            IPasswordHasher<ApplicationUser> passwordHasher,
+            AppDbContext context,
+            IOptions<PasswordResetSettings> settings,
+            IOptions<SmtpSettings> smtp,
+            ILogger<PasswordResetService> logger)
         {
             _userManager = userManager;
-            _emailService = emailService;
+            _emailQueue = emailQueue;
             _temporaryCredentials = temporaryCredentials;
             _passwordHasher = passwordHasher;
             _context = context;
             _settings = settings.Value;
+            _smtp = smtp.Value;
             _logger = logger;
         }
 
@@ -59,26 +70,51 @@ namespace Upstart.Services.Auth
                 };
             }
 
-            var (sessionId, plainOtp, expiresAtUtc) = await _temporaryCredentials.IssueForgotPasswordOtpAsync(user, ipAddress);
-
-            var delivered = await _emailService.SendPasswordResetOtpEmailAsync(user.Email!,plainOtp,_settings.GetOtpExpiryMinutes());
-
-            if (!delivered)
+            if (!_smtp.IsConfigured)
             {
-                _logger.LogWarning("SMTP unavailable while sending password-reset OTP for {Email} (from {Ip}).",user.Email, ipAddress ?? "unknown");
+                _logger.LogError(
+                    "Forgot-password OTP for {Email} blocked: SmtpSettings incomplete on this host.",
+                    user.Email);
+                return new ForgotPasswordResult
+                {
+                    OtpSent = false,
+                    Email = user.Email!,
+                    ExpiresInMinutes = _settings.GetOtpExpiryMinutes(),
+                    ExpiresAtUtc = DateTime.UtcNow.AddMinutes(_settings.GetOtpExpiryMinutes()),
+                    Message = "We could not send the verification email. Please try again shortly."
+                };
             }
+
+            var (sessionId, plainOtp, expiresAtUtc) = await _temporaryCredentials.IssueForgotPasswordOtpAsync(user, ipAddress);
+            var expiryMinutes = _settings.GetOtpExpiryMinutes();
+            var toEmail = user.Email!;
+
+            // Queue SMTP so the HTTP request does not hang on shared hosts that block/slow outbound mail.
+            _emailQueue.Enqueue(
+                async (email, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var sent = await email.SendPasswordResetOtpEmailAsync(toEmail, plainOtp, expiryMinutes)
+                        .ConfigureAwait(false);
+                    if (!sent)
+                    {
+                        _logger.LogWarning(
+                            "Background password-reset OTP email failed for {Email} (from {Ip}).",
+                            toEmail,
+                            ipAddress ?? "unknown");
+                    }
+                },
+                $"password-reset-otp:{toEmail}");
 
             return new ForgotPasswordResult
             {
-                OtpSent = delivered,
+                OtpSent = true,
                 SessionId = sessionId,
                 UserId = user.Id,
-                Email = user.Email!,
-                ExpiresInMinutes = _settings.GetOtpExpiryMinutes(),
+                Email = toEmail,
+                ExpiresInMinutes = expiryMinutes,
                 ExpiresAtUtc = expiresAtUtc,
-                Message = delivered
-                    ? $"We sent a 6-digit verification code to {user.Email}."
-                    : "We could not send the verification email. Please try again shortly."
+                Message = $"We sent a 6-digit verification code to {toEmail}."
             };
         }
 
@@ -100,26 +136,47 @@ namespace Upstart.Services.Auth
                 };
             }
 
-            var (newSessionId, plainOtp, expiresAtUtc) = await _temporaryCredentials.ResendForgotPasswordOtpAsync(normalizedEmail, sessionId, ipAddress);
-
-            var delivered = await _emailService.SendPasswordResetOtpEmailAsync(user.Email!,plainOtp,_settings.GetOtpExpiryMinutes());
-
-            if (!delivered)
+            if (!_smtp.IsConfigured)
             {
-                _logger.LogWarning("SMTP unavailable while resending password-reset OTP for {Email}.",user.Email);
+                _logger.LogError(
+                    "Resend password-reset OTP for {Email} blocked: SmtpSettings incomplete on this host.",
+                    user.Email);
+                return new ForgotPasswordResult
+                {
+                    OtpSent = false,
+                    Email = user.Email!,
+                    ExpiresInMinutes = _settings.GetOtpExpiryMinutes(),
+                    ExpiresAtUtc = DateTime.UtcNow.AddMinutes(_settings.GetOtpExpiryMinutes()),
+                    Message = "We could not send the verification email. Please try again shortly."
+                };
             }
+
+            var (newSessionId, plainOtp, expiresAtUtc) = await _temporaryCredentials.ResendForgotPasswordOtpAsync(normalizedEmail, sessionId, ipAddress);
+            var expiryMinutes = _settings.GetOtpExpiryMinutes();
+            var toEmail = user.Email!;
+
+            _emailQueue.Enqueue(
+                async (email, ct) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var sent = await email.SendPasswordResetOtpEmailAsync(toEmail, plainOtp, expiryMinutes)
+                        .ConfigureAwait(false);
+                    if (!sent)
+                    {
+                        _logger.LogWarning("Background resend password-reset OTP failed for {Email}.", toEmail);
+                    }
+                },
+                $"password-reset-otp-resend:{toEmail}");
 
             return new ForgotPasswordResult
             {
-                OtpSent = delivered,
+                OtpSent = true,
                 SessionId = newSessionId,
                 UserId = user.Id,
-                Email = user.Email!,
-                ExpiresInMinutes = _settings.GetOtpExpiryMinutes(),
+                Email = toEmail,
+                ExpiresInMinutes = expiryMinutes,
                 ExpiresAtUtc = expiresAtUtc,
-                Message = delivered
-                    ? $"We sent a new verification code to {user.Email}."
-                    : "We could not send the verification email. Please try again shortly."
+                Message = $"We sent a new verification code to {toEmail}."
             };
         }
 

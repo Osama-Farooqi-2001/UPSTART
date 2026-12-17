@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Upstart.Constants;
 using Upstart.Entities;
 using Upstart.Helpers;
@@ -26,17 +27,20 @@ namespace Upstart.Services.Platform
         private readonly IRoleService _roleService;
         private readonly IStockAlertService _stockAlerts;
         private readonly IUniversalSearchEngine _searchEngine;
+        private readonly string? _publicApiBaseUrl;
 
         public MarketplaceService(
             AppDbContext context,
             IRoleService roleService,
             IStockAlertService stockAlerts,
-            IUniversalSearchEngine searchEngine)
+            IUniversalSearchEngine searchEngine,
+            IConfiguration configuration)
         {
             _context = context;
             _roleService = roleService;
             _stockAlerts = stockAlerts;
             _searchEngine = searchEngine;
+            _publicApiBaseUrl = configuration["ApiSettings:BaseUrl"];
         }
 
         public async Task<List<MarketplaceItemDto>> ListItemsAsync(string? search, string? sort, bool lowStockOnly = false)
@@ -804,7 +808,7 @@ namespace Upstart.Services.Platform
                 soldMap.GetValueOrDefault(item.Id))).ToList();
         }
 
-        private static MarketplaceItemDto Map(MarketplaceItem item,string? vendorName,string? categoryName,string? subcategoryName,string? brandName,int soldQuantity)
+        private MarketplaceItemDto Map(MarketplaceItem item,string? vendorName,string? categoryName,string? subcategoryName,string? brandName,int soldQuantity)
         {
             var orderedImages = item.Images
                 .OrderByDescending(i => i.IsFeatured)
@@ -848,11 +852,13 @@ namespace Upstart.Services.Platform
                 IsActive = item.IsActive,
                 Status = item.Status,
                 ApprovalStatus = item.ApprovalStatus ?? string.Empty,
-                ImageUrls = orderedImages.Select(i => i.ImageUrl).ToList(),
+                ImageUrls = orderedImages
+                    .Select(i => MediaUrlHelper.ToAbsolute(i.ImageUrl, _publicApiBaseUrl) ?? i.ImageUrl)
+                    .ToList(),
                 Images = orderedImages.Select(i => new MarketplaceItemImageDto
                 {
                     Id = i.Id,
-                    ImageUrl = i.ImageUrl,
+                    ImageUrl = MediaUrlHelper.ToAbsolute(i.ImageUrl, _publicApiBaseUrl) ?? i.ImageUrl,
                     IsFeatured = i.IsFeatured,
                     SortOrder = i.SortOrder,
                     AltText = i.AltText
