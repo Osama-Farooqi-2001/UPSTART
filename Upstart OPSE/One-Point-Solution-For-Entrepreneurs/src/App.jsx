@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from
 // API
 import { testBackend } from "./api/testApi";
 import GlobalBusyOverlay from "./components/GlobalBusyOverlay";
+import ScrollToTop from "./components/ScrollToTop";
 
 // Layout Constants
 import Header from '../LandingPage Components/LandingPageConstants/Header';
@@ -138,6 +139,7 @@ function AppContent() {
 
   return (
     <>
+      <ScrollToTop />
       <GlobalBusyOverlay />
       {!isChromelessPage && <Header />}
 
