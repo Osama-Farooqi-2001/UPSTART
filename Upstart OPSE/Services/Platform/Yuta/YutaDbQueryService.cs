@@ -76,6 +76,34 @@ namespace Upstart.Services.Platform.Yuta
                     result.AllowLlm = false;
                     return result;
 
+                case YutaIntent.SoftPlatformAsk:
+                    // Unclear wording but still Upstart-related — give the LLM enough context to answer briefly.
+                    result.DirectReply = YutaPolicy.Capabilities;
+                    result.Facts.Add(new YutaRetrievedFact
+                    {
+                        Kind = YutaFactKinds.Passage,
+                        SourceType = "SoftAsk",
+                        Text =
+                            "The user asked about Upstart in informal or misspelled English. " +
+                            "Interpret their intent and answer briefly using only these capabilities: " +
+                            YutaPolicy.Capabilities +
+                            " If you cannot tell what they need, ask one short clarifying question."
+                    });
+                    if (!string.IsNullOrWhiteSpace(decision.Niche))
+                    {
+                        result.Facts.Add(new YutaRetrievedFact
+                        {
+                            Kind = YutaFactKinds.Passage,
+                            SourceType = "NicheHint",
+                            Text = "Possible niche or topic mentioned: " + decision.Niche
+                        });
+                        result.Niche = decision.Niche;
+                    }
+
+                    result.Budget = decision.Budget;
+                    result.AllowLlm = true;
+                    return result;
+
                 case YutaIntent.Greeting:
                     result.DirectReply = YutaPolicy.Greeting;
                     result.Facts.Add(new YutaRetrievedFact { Kind = YutaFactKinds.Nav, Text = YutaPolicy.Greeting });

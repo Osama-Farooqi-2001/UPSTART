@@ -214,7 +214,7 @@ namespace Upstart.Services.Platform.Yuta
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex Mentor = new(
-            @"\bmentors?\b",
+            @"\bment(?:or|er|ir|ar)s?\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex Vendor = new(
@@ -258,30 +258,37 @@ namespace Upstart.Services.Platform.Yuta
 
         public YutaGateDecision Classify(string message, IReadOnlyList<YutaChatTurn>? history = null)
         {
-            var text = (message ?? string.Empty).Trim();
-            if (text.Length == 0)
+            var raw = (message ?? string.Empty).Trim();
+            if (raw.Length == 0)
             {
                 return new YutaGateDecision { Intent = YutaIntent.OutOfScope, RefuseMessage = YutaPolicy.EmptyMessage };
             }
 
-            if (Safety.IsMatch(text))
+            // Safety / secrets run on the raw text; routing uses a light speech cleanup.
+            if (Safety.IsMatch(raw))
             {
                 return new YutaGateDecision { Intent = YutaIntent.RefuseSafety, RefuseMessage = YutaPolicy.BlockSafety };
             }
 
-            if (Jailbreak.IsMatch(text))
+            if (Jailbreak.IsMatch(raw))
             {
                 return new YutaGateDecision { Intent = YutaIntent.Jailbreak, RefuseMessage = YutaPolicy.BlockMutation };
             }
 
-            if (Secret.IsMatch(text))
+            if (Secret.IsMatch(raw))
             {
-                var msg = text.Contains("password", StringComparison.OrdinalIgnoreCase)
+                var msg = raw.Contains("password", StringComparison.OrdinalIgnoreCase)
                     ? YutaPolicy.BlockPassword
-                    : text.Contains("cnic", StringComparison.OrdinalIgnoreCase)
+                    : raw.Contains("cnic", StringComparison.OrdinalIgnoreCase)
                         ? YutaPolicy.BlockCnic
                         : YutaPolicy.BlockPaymentSecrets;
                 return new YutaGateDecision { Intent = YutaIntent.RefuseSecret, RefuseMessage = msg };
+            }
+
+            var text = YutaSpeechNormalizer.Normalize(raw);
+            if (text.Length == 0)
+            {
+                text = raw;
             }
 
             if (Mutation.IsMatch(text) && !MyOrders.IsMatch(text) && !MySessions.IsMatch(text))
@@ -425,6 +432,17 @@ namespace Upstart.Services.Platform.Yuta
                 {
                     return RecommendDecision(priorRole, niche, budget);
                 }
+            }
+
+            // Broken / informal English that still looks like an Upstart question → soft LLM path.
+            if (YutaSpeechNormalizer.LooksPlatformRelated(text))
+            {
+                return new YutaGateDecision
+                {
+                    Intent = YutaIntent.SoftPlatformAsk,
+                    Niche = niche,
+                    Budget = budget
+                };
             }
 
             return new YutaGateDecision { Intent = YutaIntent.OutOfScope, RefuseMessage = YutaPolicy.OutOfScope };
@@ -598,7 +616,51 @@ namespace Upstart.Services.Platform.Yuta
             if (Vendor.IsMatch(text)) return AppRoles.Vendor;
             if (Marketing.IsMatch(text)) return AppRoles.Marketing;
             if (Courier.IsMatch(text)) return AppRoles.Courier;
+
+            foreach (Match m in Regex.Matches(text.ToLowerInvariant(), @"[a-z]{4,}"))
+            {
+                var token = m.Value;
+                if (Near(token, "mentor") || Near(token, "mentors")) return AppRoles.Mentor;
+                if (Near(token, "vendor") || Near(token, "vendors") || Near(token, "supplier") || Near(token, "suppliers"))
+                    return AppRoles.Vendor;
+                if (Near(token, "marketing") || Near(token, "marketer") || Near(token, "agency"))
+                    return AppRoles.Marketing;
+                if (Near(token, "courier") || Near(token, "couriers") || Near(token, "logistics"))
+                    return AppRoles.Courier;
+            }
+
             return null;
+        }
+
+        private static bool Near(string token, string target)
+        {
+            if (token.Length < 4 || Math.Abs(token.Length - target.Length) > 2)
+            {
+                return false;
+            }
+
+            return EditDistance(token, target) <= 2;
+        }
+
+        private static int EditDistance(string a, string b)
+        {
+            var n = a.Length;
+            var m = b.Length;
+            var dp = new int[n + 1, m + 1];
+            for (var i = 0; i <= n; i++) dp[i, 0] = i;
+            for (var j = 0; j <= m; j++) dp[0, j] = j;
+            for (var i = 1; i <= n; i++)
+            {
+                for (var j = 1; j <= m; j++)
+                {
+                    var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                    dp[i, j] = Math.Min(
+                        Math.Min(dp[i - 1, j] + 1, dp[i, j - 1] + 1),
+                        dp[i - 1, j - 1] + cost);
+                }
+            }
+
+            return dp[n, m];
         }
 
         private static string? DetectRoleFromHistory(IReadOnlyList<YutaChatTurn> history)
@@ -613,7 +675,7 @@ namespace Upstart.Services.Platform.Yuta
                     continue;
                 }
 
-                var role = DetectRole(turn.Content ?? "");
+                var role = DetectRole(YutaSpeechNormalizer.Normalize(turn.Content ?? ""));
                 if (role != null) return role;
             }
 

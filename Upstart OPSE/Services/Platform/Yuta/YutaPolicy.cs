@@ -72,6 +72,8 @@ namespace Upstart.Services.Platform.Yuta
         RecommendVendors,
         RecommendMarketing,
         RecommendCouriers,
+        /// <summary>Unclear / broken English that still looks Upstart-related — let the LLM clarify from facts.</summary>
+        SoftPlatformAsk,
         Unknown
     }
 

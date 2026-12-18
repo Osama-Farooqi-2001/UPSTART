@@ -453,10 +453,41 @@ namespace Upstart.Tests
         [InlineData("hi how are you")]
         [InlineData("hello, how are you?")]
         [InlineData("hey yuta")]
+        [InlineData("how r u")]
         public void Intent_Gate_Treats_Small_Talk_As_Greeting(string message)
         {
             var gate = new YutaIntentGate();
             Assert.Equal(YutaIntent.Greeting, gate.Classify(message).Intent);
+        }
+
+        [Theory]
+        [InlineData("how meny menters r thr", YutaIntent.CountRole, AppRoles.Mentor)]
+        [InlineData("plz recomend menters for perfume", YutaIntent.RecommendMentors, AppRoles.Mentor)]
+        [InlineData("is der any venders for saffron", YutaIntent.CountRole, AppRoles.Vendor)]
+        [InlineData("wanna get markiting within 5k pkr", YutaIntent.RecommendMarketing, AppRoles.Marketing)]
+        [InlineData("how meny produts on marketplace", YutaIntent.MarketplaceProducts, null)]
+        public void Intent_Gate_Understands_Improper_English(string message, YutaIntent intent, string? role)
+        {
+            var gate = new YutaIntentGate();
+            var d = gate.Classify(message);
+            Assert.Equal(intent, d.Intent);
+            if (role != null)
+            {
+                Assert.Equal(role, d.TargetRole);
+            }
+
+            Assert.NotEqual(YutaIntent.OutOfScope, d.Intent);
+        }
+
+        [Fact]
+        public void Intent_Gate_Soft_Ask_Instead_Of_Hard_Refuse_For_Platform_Gibberish()
+        {
+            var gate = new YutaIntentGate();
+            var d = gate.Classify("need help wit mentor stuff on upstart plz");
+            Assert.NotEqual(YutaIntent.OutOfScope, d.Intent);
+            Assert.True(
+                d.Intent is YutaIntent.RecommendMentors or YutaIntent.SoftPlatformAsk or YutaIntent.CountRole,
+                $"Expected mentor/soft ask, got {d.Intent}");
         }
 
         [Theory]
