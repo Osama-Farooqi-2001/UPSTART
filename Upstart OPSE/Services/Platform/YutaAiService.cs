@@ -179,9 +179,16 @@ namespace Upstart.Services.Platform
                     .Select(f => (object)new
                     {
                         kind = f.Kind,
+                        sourceType = f.SourceType,
                         role = f.Role,
-                        userId = f.RecordId,
+                        // Providers use userId; products use recordId (same value, typed via sourceType).
+                        userId = string.Equals(f.SourceType, "Product", StringComparison.OrdinalIgnoreCase)
+                            ? null
+                            : f.RecordId,
                         recordId = f.RecordId,
+                        productId = string.Equals(f.SourceType, "Product", StringComparison.OrdinalIgnoreCase)
+                            ? f.RecordId
+                            : null,
                         title = f.Title ?? f.DisplayName,
                         displayName = f.DisplayName ?? f.Title,
                         niche = f.Niche,
@@ -225,14 +232,25 @@ namespace Upstart.Services.Platform
                 return false;
             }
 
-            // Hard brevity: reject long essays.
-            if (llm.Trim().Length > YutaPolicy.MaxReplyChars)
+            var trimmed = llm.Trim();
+            var looksLikeList = trimmed.Contains('\n')
+                || Regex.IsMatch(trimmed, @"(^|\n)\s*[-•*]\s+\S", RegexOptions.Multiline)
+                || Regex.IsMatch(trimmed, @"(^|\n)\s*\d+[.)]\s+\S", RegexOptions.Multiline);
+            var maxChars = looksLikeList ? YutaPolicy.MaxListReplyChars : YutaPolicy.MaxReplyChars;
+
+            // Hard brevity: reject long essays (lists may be longer).
+            if (trimmed.Length > maxChars)
             {
                 return false;
             }
 
-            var sentenceBreaks = Regex.Matches(llm, @"[.!?](\s|$)").Count;
-            if (sentenceBreaks > 2)
+            var sentenceBreaks = Regex.Matches(trimmed, @"[.!?](\s|$)").Count;
+            if (!looksLikeList && sentenceBreaks > 2)
+            {
+                return false;
+            }
+
+            if (looksLikeList && sentenceBreaks > 10)
             {
                 return false;
             }
@@ -307,12 +325,16 @@ namespace Upstart.Services.Platform
         private static string Compact(string text)
         {
             var t = (text ?? string.Empty).Trim();
-            if (t.Length <= YutaPolicy.MaxReplyChars)
+            var looksLikeList = t.Contains('\n')
+                || Regex.IsMatch(t, @"(^|\n)\s*[-•*]\s+\S", RegexOptions.Multiline)
+                || Regex.IsMatch(t, @"(^|\n)\s*\d+[.)]\s+\S", RegexOptions.Multiline);
+            var maxChars = looksLikeList ? YutaPolicy.MaxListReplyChars : YutaPolicy.MaxReplyChars;
+            if (t.Length <= maxChars)
             {
                 return t;
             }
 
-            return t[..(YutaPolicy.MaxReplyChars - 1)].TrimEnd() + "…";
+            return t[..(maxChars - 1)].TrimEnd() + "…";
         }
 
         private static string TruncateLog(string value) =>

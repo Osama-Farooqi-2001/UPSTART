@@ -36,6 +36,8 @@ namespace Upstart.Services.Platform.Yuta
         public const int MaxHistoryTurns = 6;
         public const int MaxHistoryTurnChars = 500;
         public const int MaxReplyChars = 280;
+        /// <summary>Allow longer replies when names/products are listed one-per-line.</summary>
+        public const int MaxListReplyChars = 700;
     }
 
     public static class YutaFactKinds

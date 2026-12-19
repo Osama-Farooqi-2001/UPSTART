@@ -92,7 +92,16 @@ namespace Upstart.Services.Platform.Yuta
                     .GetProperty("content")
                     .GetString();
 
-                return string.IsNullOrWhiteSpace(reply) ? null : Truncate(reply.Trim(), YutaPolicy.MaxReplyChars);
+                if (string.IsNullOrWhiteSpace(reply))
+                {
+                    return null;
+                }
+
+                var trimmed = reply.Trim();
+                var listCap = trimmed.Contains('\n')
+                    ? YutaPolicy.MaxListReplyChars
+                    : YutaPolicy.MaxReplyChars;
+                return Truncate(trimmed, listCap);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

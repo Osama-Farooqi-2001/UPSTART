@@ -147,7 +147,8 @@ namespace Upstart.Services.Platform.Yuta
 
                 case YutaIntent.LowStock:
                     await FillLowStockAsync(result, userId, trustedRole, isSuperAdmin, ct);
-                    result.AllowLlm = true;
+                    // Keep the one-name-per-line DirectReply (LLM tends to collapse into a comma sentence).
+                    result.AllowLlm = false;
                     return result;
 
                 case YutaIntent.MyCart:
@@ -688,17 +689,23 @@ namespace Upstart.Services.Platform.Yuta
                 return;
             }
 
-            var lines = new List<string> { $"Low / out-of-stock products ({low.Count} shown):" };
+            var lines = new List<string>
+            {
+                low.Count == 1
+                    ? "Yes — 1 item needs stock attention:"
+                    : $"Yes — {low.Count} items need stock attention:"
+            };
             var n = 1;
             foreach (var p in low)
             {
                 var label = p.isOut ? "OUT OF STOCK" : "LOW STOCK";
-                var row = $"{n}. {p.Name} — {label} (available {p.available}, threshold {p.threshold}, status {p.Status})";
-                lines.Add(row);
+                var detail =
+                    $"{n}. {p.Name} — {label} (available {p.available}, threshold {p.threshold}, status {p.Status})";
+                lines.Add($"- {p.Name}");
                 result.Facts.Add(new YutaRetrievedFact
                 {
                     Kind = YutaFactKinds.Match,
-                    Text = row,
+                    Text = detail,
                     RecordId = p.Id.ToString(),
                     SourceType = "Product",
                     Title = p.Name
@@ -1343,26 +1350,35 @@ namespace Upstart.Services.Platform.Yuta
             var nicheBit = string.IsNullOrWhiteSpace(niche) ? role.ToLowerInvariant() : niche;
             if (listNames || listPrices || listDetails)
             {
-                var reply = $"{ProviderLabel(role)}: {string.Join(", ", top.Select(row => row.Name))}.";
-                for (var count = top.Count; count >= 1; count--)
+                string BuildList(int count)
                 {
                     var slice = top.Take(count).Select(row =>
                         DescribeFollowUp(row.Name, row.NicheLabel, row.Price, listPrices, listDetails));
-                    var listed = string.Join(", ", slice);
+                    var lines = new List<string> { $"{ProviderLabel(role)}:" };
+                    lines.AddRange(slice.Select(line => $"- {line}"));
                     var extra = roleUsers.Count - count;
-                    var candidate = extra > 0
-                        ? $"{ProviderLabel(role)}: {listed}, and {extra} more."
-                        : $"{ProviderLabel(role)}: {listed}.";
+                    if (extra > 0)
+                    {
+                        lines.Add($"- and {extra} more");
+                    }
+
+                    return string.Join("\n", lines);
+                }
+
+                var reply = BuildList(top.Count);
+                for (var count = top.Count; count >= 1; count--)
+                {
+                    var candidate = BuildList(count);
                     reply = candidate;
-                    if (candidate.Length <= YutaPolicy.MaxReplyChars)
+                    if (candidate.Length <= YutaPolicy.MaxListReplyChars)
                     {
                         break;
                     }
                 }
 
-                result.DirectReply = reply.Length <= YutaPolicy.MaxReplyChars
+                result.DirectReply = reply.Length <= YutaPolicy.MaxListReplyChars
                     ? reply
-                    : reply[..(YutaPolicy.MaxReplyChars - 1)].TrimEnd() + "…";
+                    : reply[..(YutaPolicy.MaxListReplyChars - 1)].TrimEnd() + "…";
             }
             else if (budget.HasValue && usedNearOver)
             {
