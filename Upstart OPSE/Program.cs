@@ -271,6 +271,7 @@ builder.Services.AddScoped<IProfileCompletionService, ProfileCompletionService>(
 builder.Services.AddScoped<ISuperAdminGuardService, SuperAdminGuardService>();
 builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 builder.Services.AddScoped<IPlatformStoredProcedureService, PlatformStoredProcedureService>();
+builder.Services.AddScoped<IReportProcedureService, ReportProcedureService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IVerificationStatusService, VerificationStatusService>();
 builder.Services.AddScoped<IProfileRequirementsService, ProfileRequirementsService>();
@@ -339,6 +340,7 @@ var app = builder.Build();
 
 // Roles are seeded by Scripts/usp_InsertUserPersonalAndPlatform.sql (MERGE into SETUP_ROLES_MASTER).
 // IdentitySeeder is no longer used at startup.
+await Upstart.Services.Platform.ReportProcedureInstaller.EnsureAsync(app.Services);
 
 // Must run first so Connection.RemoteIpAddress and X-Forwarded-For resolve correctly.
 app.UseForwardedHeaders();

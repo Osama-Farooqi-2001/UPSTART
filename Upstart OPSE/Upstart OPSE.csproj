@@ -46,6 +46,8 @@
     <Compile Remove="Scripts\**\*" />
     <Content Remove="Scripts\**\*" />
     <None Include="Scripts\**\*" />
+    <EmbeddedResource Include="Scripts\31_Report_Stored_Procedures.sql" />
+    <EmbeddedResource Include="Scripts\32_Courier_Marketing_Report_Procedures.sql" />
     <Compile Remove="Upstart.Tests\**\*" />
     <Content Remove="Upstart.Tests\**\*" />
     <None Remove="Upstart.Tests\**\*" />
