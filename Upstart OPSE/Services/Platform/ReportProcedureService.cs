@@ -26,11 +26,26 @@ namespace Upstart.Services.Platform
             _roleService = roleService;
         }
 
+        /// <summary>FYP-visible report keys. Other catalog entries stay in code but are hidden.</summary>
+        private static readonly HashSet<string> FypReportKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "pending-verification",
+            "connection-requests",
+            "incomplete-profiles",
+            "vendor-sales",
+            "monthly-orders",
+            "stock-balance",
+            "order-status",
+            "payment-status",
+            "mentor-sessions",
+            "mentor-upcoming-sessions",
+        };
+
         public async Task<List<ReportCatalogItemDto>> GetCatalogAsync(string userId)
         {
             var access = await ResolveAccessAsync(userId);
             return Catalog
-                .Where(item => CanAccess(item, access))
+                .Where(item => FypReportKeys.Contains(item.Key) && CanAccess(item, access))
                 .Select(ToCatalogDto)
                 .ToList();
         }
@@ -149,6 +164,9 @@ namespace Upstart.Services.Platform
                     case "MarketingUserId":
                         AddNullable(command, "@" + parameter, await ResolveScopedUserIdAsync(definition, query, access));
                         break;
+                    case "MentorUserName":
+                        AddNullable(command, "@MentorUserName", await ResolveMentorUserNameAsync(query, access));
+                        break;
                     case "VendorSearch":
                         AddNullable(command, "@VendorSearch", ResolveVendorSearch(query, access));
                         break;
@@ -232,6 +250,28 @@ namespace Upstart.Services.Platform
             if (!access.IsAdmin)
                 return access.Username;
             return NullIfBlank(query.Username);
+        }
+
+        private async Task<string?> ResolveMentorUserNameAsync(ReportQuery query, AccessContext access)
+        {
+            if (!access.IsAdmin)
+                return access.Username;
+
+            var username = NullIfBlank(query.Username);
+            if (username == null)
+                throw new InvalidOperationException("Mentor username is required.");
+
+            var user = await _context.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == username || u.UserName == username);
+
+            if (user == null)
+                throw new InvalidOperationException($"No user matched '{username}'.");
+
+            var role = RoleNormalizer.Normalize(await _roleService.GetUserRoleAsync(user.Id));
+            if (!string.Equals(role, AppRoles.Mentor, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"'{user.UserName}' is not a Mentor account.");
+
+            return user.UserName;
         }
 
         private static string? ResolveRoleName(ReportDefinition definition, ReportQuery query, AccessContext access)
@@ -369,7 +409,7 @@ namespace Upstart.Services.Platform
             var definition = Catalog.FirstOrDefault(item =>
                 string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase));
 
-            if (definition == null)
+            if (definition == null || !FypReportKeys.Contains(definition.Key))
                 throw new InvalidOperationException("Unknown report.");
             if (!CanAccess(definition, access))
                 throw new InvalidOperationException("You cannot open this report.");
@@ -518,10 +558,61 @@ namespace Upstart.Services.Platform
 
         private static readonly ReportDefinition[] Catalog =
         {
+            // ---- FYP-visible reports ----
+            new()
+            {
+                Key = "pending-verification",
+                Title = "Pending verification",
+                Description = "Accounts waiting for admin review.",
+                Procedure = "dbo.SP_REPORT_PENDING_VERIFICATION_QUEUE",
+                Roles = Array.Empty<string>(),
+                Parameters = new[] { "RoleName", "VerificationStatus" },
+                UsernameFilter = false,
+                Filters = new[]
+                {
+                    new ReportFilterDto { Key = "roleName", Label = "Role", Type = "select", Options = new() { "Entrepreneur", "Mentor", "Vendor", "Marketing", "Courier", "Admin" } },
+                    new ReportFilterDto { Key = "verificationStatus", Label = "Verification status", Type = "select", Options = new() { "Pending", "Submitted" } }
+                }
+            },
+            new()
+            {
+                Key = "connection-requests",
+                Title = "Connection requests",
+                Description = "Requests by status and date range.",
+                Procedure = "dbo.SP_REPORT_CONNECTION_REQUESTS_BY_STATUS",
+                Roles = new[] { AppRoles.Entrepreneur, AppRoles.Mentor, AppRoles.Vendor, AppRoles.Marketing, AppRoles.Courier },
+                Parameters = new[] { "Status", "FromDate", "ToDate", "SummaryOnly" },
+                UsernameFilter = false,
+                PostFilterByUser = true,
+                Filters = new[]
+                {
+                    new ReportFilterDto { Key = "status", Label = "Status", Type = "select", Options = new() { "Pending", "Accepted", "Declined", "Cancelled" } },
+                    new ReportFilterDto { Key = "summaryOnly", Label = "Summary only", Type = "bool" }
+                }
+            },
+            new()
+            {
+                Key = "incomplete-profiles",
+                Title = "Incomplete profiles",
+                Description = "Users who signed up but have not completed their profile.",
+                Procedure = "dbo.SP_REPORT_INCOMPLETE_PROFILES",
+                Roles = Array.Empty<string>(),
+                Parameters = new[] { "RoleName", "FromDate", "ToDate" },
+                UsernameFilter = false,
+                FallbackColumns = new[]
+                {
+                    "UserName", "FullName", "Email", "RoleName", "IsActive", "IsVerified",
+                    "IsProfileComplete", "VerificationStatus", "RegisteredOn", "ProfileUpdatedOn"
+                },
+                Filters = new[]
+                {
+                    new ReportFilterDto { Key = "roleName", Label = "Role", Type = "select", Options = new() { "Entrepreneur", "Mentor", "Vendor", "Marketing", "Courier", "Admin" } }
+                }
+            },
             new()
             {
                 Key = "vendor-sales",
-                Title = "Vendor sales",
+                Title = "Product sales",
                 Description = "Paid marketplace totals by vendor.",
                 Procedure = "dbo.SP_REPORT_VENDOR_SALES",
                 Roles = new[] { AppRoles.Vendor },
@@ -531,23 +622,6 @@ namespace Upstart.Services.Platform
                 UsernamePlaceholder = "bilal.pasha",
                 Filters = new[]
                 {
-                    new ReportFilterDto { Key = "paidOnly", Label = "Paid orders only", Type = "bool" }
-                }
-            },
-            new()
-            {
-                Key = "sales",
-                Title = "Sales ledger",
-                Description = "Marketplace and mentoring orders.",
-                Procedure = "dbo.SP_REPORT_SALES",
-                Roles = new[] { AppRoles.Vendor, AppRoles.Mentor, AppRoles.Marketing, AppRoles.Courier },
-                Parameters = new[] { "FromDate", "ToDate", "OrderType", "PaymentMethod", "PaidOnly" },
-                UsernameFilter = false,
-                PostFilterByUser = true,
-                Filters = new[]
-                {
-                    new ReportFilterDto { Key = "orderType", Label = "Order type", Type = "select", Options = new() { "Marketplace", "Mentoring", "Listing" } },
-                    new ReportFilterDto { Key = "paymentMethod", Label = "Payment method", Type = "select", Options = new() { "COD", "IBFT", "Stripe", "ManualProof" } },
                     new ReportFilterDto { Key = "paidOnly", Label = "Paid orders only", Type = "bool" }
                 }
             },
@@ -586,7 +660,7 @@ namespace Upstart.Services.Platform
                 Title = "Order status",
                 Description = "Orders filtered by status, payment, and dates.",
                 Procedure = "dbo.SP_REPORT_ORDER_STATUS",
-                Roles = new[] { AppRoles.Vendor, AppRoles.Mentor, AppRoles.Courier, AppRoles.Entrepreneur },
+                Roles = new[] { AppRoles.Vendor, AppRoles.Mentor, AppRoles.Marketing, AppRoles.Courier, AppRoles.Entrepreneur },
                 Parameters = new[] { "OrderStatus", "PaymentStatus", "FromDate", "ToDate" },
                 UsernameFilter = false,
                 PostFilterByUser = true,
@@ -598,33 +672,79 @@ namespace Upstart.Services.Platform
             },
             new()
             {
-                Key = "connection-requests",
-                Title = "Connection requests",
-                Description = "Requests by status and date range.",
-                Procedure = "dbo.SP_REPORT_CONNECTION_REQUESTS_BY_STATUS",
-                Roles = new[] { AppRoles.Entrepreneur, AppRoles.Mentor, AppRoles.Vendor, AppRoles.Marketing, AppRoles.Courier },
-                Parameters = new[] { "Status", "FromDate", "ToDate", "SummaryOnly" },
+                Key = "payment-status",
+                Title = "Payment status",
+                Description = "Orders by payment status and payment method.",
+                Procedure = "dbo.SP_REPORT_PAYMENT_STATUS",
+                Roles = new[] { AppRoles.Vendor, AppRoles.Mentor, AppRoles.Marketing, AppRoles.Courier, AppRoles.Entrepreneur },
+                Parameters = new[] { "FromDate", "ToDate", "PaymentStatus", "PaymentMethod" },
                 UsernameFilter = false,
                 PostFilterByUser = true,
+                FallbackColumns = new[]
+                {
+                    "OrderId", "OrderNumber", "BuyerUserName", "BuyerName", "ProviderUserName", "ProviderName",
+                    "ProviderRole", "OrderType", "ListingTitle", "TotalAmount", "PaymentMethod",
+                    "PaymentStatus", "OrderStatus", "CreatedDate"
+                },
                 Filters = new[]
                 {
-                    new ReportFilterDto { Key = "status", Label = "Status", Type = "select", Options = new() { "Pending", "Accepted", "Declined", "Cancelled" } },
-                    new ReportFilterDto { Key = "summaryOnly", Label = "Summary only", Type = "bool" }
+                    new ReportFilterDto { Key = "paymentStatus", Label = "Payment status", Type = "select", Options = new() { "Pending", "PendingCollection", "CashOnDelivery", "PendingVerification", "CheckoutStarted", "Paid", "Rejected", "Failed", "Declined", "Refunded" } },
+                    new ReportFilterDto { Key = "paymentMethod", Label = "Payment method", Type = "select", Options = new() { "COD", "IBFT", "Stripe", "ManualProof" } }
                 }
             },
             new()
             {
-                Key = "pending-verification",
-                Title = "Pending verification",
-                Description = "Accounts waiting for admin review.",
-                Procedure = "dbo.SP_REPORT_PENDING_VERIFICATION_QUEUE",
-                Roles = Array.Empty<string>(),
-                Parameters = new[] { "RoleName", "VerificationStatus" },
+                Key = "mentor-sessions",
+                Title = "Mentor sessions",
+                Description = "Booked mentoring sessions for one mentor over a date range.",
+                Procedure = "dbo.SP_REPORT_MENTOR_SESSIONS",
+                Roles = new[] { AppRoles.Mentor },
+                Parameters = new[] { "MentorUserName", "FromDate", "ToDate" },
+                ExpectedRole = AppRoles.Mentor,
+                UsernameLabel = "Mentor username",
+                UsernamePlaceholder = "sara.mentor",
+                FallbackColumns = new[]
+                {
+                    "SessionId", "MentorUserName", "EntrepreneurUserName", "EntrepreneurName",
+                    "EntrepreneurEmail", "SessionDateTime", "SessionDate", "SessionStatus",
+                    "SessionNotes", "BookedOn"
+                }
+            },
+            new()
+            {
+                Key = "mentor-upcoming-sessions",
+                Title = "Upcoming sessions",
+                Description = "Future mentoring sessions that are not cancelled or completed.",
+                Procedure = "dbo.SP_REPORT_MENTOR_UPCOMING_SESSIONS",
+                Roles = new[] { AppRoles.Mentor },
+                Parameters = new[] { "MentorUserName", "FromDate", "ToDate" },
+                ExpectedRole = AppRoles.Mentor,
+                UsernameLabel = "Mentor username",
+                UsernamePlaceholder = "sara.mentor",
+                FallbackColumns = new[]
+                {
+                    "MentorUserName", "EntrepreneurUserName", "EntrepreneurName",
+                    "EntrepreneurEmail", "SessionDateTime", "SessionDate", "SessionStatus",
+                    "SessionNotes", "BookedOn"
+                }
+            },
+
+            // ---- Hidden from FYP catalog; kept for later ----
+            new()
+            {
+                Key = "sales",
+                Title = "Sales ledger",
+                Description = "Marketplace and mentoring orders.",
+                Procedure = "dbo.SP_REPORT_SALES",
+                Roles = new[] { AppRoles.Vendor, AppRoles.Mentor, AppRoles.Marketing, AppRoles.Courier },
+                Parameters = new[] { "FromDate", "ToDate", "OrderType", "PaymentMethod", "PaidOnly" },
                 UsernameFilter = false,
+                PostFilterByUser = true,
                 Filters = new[]
                 {
-                    new ReportFilterDto { Key = "roleName", Label = "Role", Type = "select", Options = new() { "Entrepreneur", "Mentor", "Vendor", "Marketing", "Courier", "Admin" } },
-                    new ReportFilterDto { Key = "verificationStatus", Label = "Verification status", Type = "select", Options = new() { "Pending", "Submitted" } }
+                    new ReportFilterDto { Key = "orderType", Label = "Order type", Type = "select", Options = new() { "Marketplace", "Mentoring", "Listing" } },
+                    new ReportFilterDto { Key = "paymentMethod", Label = "Payment method", Type = "select", Options = new() { "COD", "IBFT", "Stripe", "ManualProof" } },
+                    new ReportFilterDto { Key = "paidOnly", Label = "Paid orders only", Type = "bool" }
                 }
             },
             new()
