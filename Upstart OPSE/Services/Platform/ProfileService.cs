@@ -217,9 +217,15 @@ namespace Upstart.Services.Platform
                         throw new InvalidOperationException("CNIC must match the format 12345-1234567-1.");
                     }
 
+                    var existingCnic = user.CNIC?.Trim() ?? string.Empty;
+                    var existingIsPlaceholder = string.Equals(
+                        existingCnic,
+                        ProfileRequirementsService.PlaceholderCnic,
+                        StringComparison.OrdinalIgnoreCase);
                     if (identityLocked
-                        && !string.IsNullOrWhiteSpace(user.CNIC)
-                        && !string.Equals(user.CNIC.Trim(), cnic, StringComparison.OrdinalIgnoreCase))
+                        && !string.IsNullOrWhiteSpace(existingCnic)
+                        && !existingIsPlaceholder
+                        && !string.Equals(existingCnic, cnic, StringComparison.OrdinalIgnoreCase))
                     {
                         throw new InvalidOperationException(
                             "CNIC cannot be changed after your profile is completed. Contact admin for corrections.");

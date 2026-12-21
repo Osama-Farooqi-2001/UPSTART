@@ -632,14 +632,11 @@ namespace Upstart.Services.Platform
                 .FirstOrDefaultAsync(o => o.OrderId == orderId)
                 ?? throw new InvalidOperationException("Order not found.");
 
-            if (order.ProviderUserId != reviewerUserId)
+            var isAdmin = await _context.SetupPlatformMaster
+                .AnyAsync(p => p.UserId == reviewerUserId && p.RoleName == AppRoles.Admin);
+            if (!isAdmin)
             {
-                var isAdmin = await _context.SetupPlatformMaster
-                    .AnyAsync(p => p.UserId == reviewerUserId && p.RoleName == AppRoles.Admin);
-                if (!isAdmin)
-                {
-                    throw new UnauthorizedAccessException("Only the receiver or an admin can verify payment.");
-                }
+                throw new UnauthorizedAccessException("Only an admin can verify payment.");
             }
 
             var alreadyPaid = PaymentStatuses.IsPaid(order.PaymentStatus);

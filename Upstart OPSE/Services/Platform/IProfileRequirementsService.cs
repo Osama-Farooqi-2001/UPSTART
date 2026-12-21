@@ -18,7 +18,7 @@ namespace Upstart.Services.Platform
         bool AllowsBankDetails(string? role, bool isSuperAdmin = false);
 
         /// <summary>
-        /// Marketing / Courier do not collect a real CNIC; a placeholder is stored instead.
+        /// Legacy check. Marketing and Courier now collect a real CNIC, so this returns false.
         /// </summary>
         bool UsesPlaceholderCnic(string? role);
 

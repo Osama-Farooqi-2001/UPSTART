@@ -15,7 +15,8 @@ namespace Upstart.Tests
             Id = "u1",
             FirstName = "Ada",
             LastName = "Lovelace",
-            Email = "ada@example.com"
+            Email = "ada@example.com",
+            CNIC = "12345-1234567-1"
         };
 
         private static UserProfile CompleteDocs(bool withNtn = false) => new()
@@ -98,21 +99,27 @@ namespace Upstart.Tests
         [Theory]
         [InlineData(AppRoles.Marketing)]
         [InlineData(AppRoles.Courier)]
-        public void Marketing_and_courier_skip_cnic_pdfs(string role)
+        public void Marketing_and_courier_require_cnic_and_ntn(string role)
         {
-            Assert.True(_sut.UsesPlaceholderCnic(role));
-            var profile = new UserProfile
-            {
-                UserId = "u1",
-                ProfileImageUrl = "/uploads/profiles/x.jpg",
-                NtnNumber = "1234567-8"
-            };
-            var result = _sut.Evaluate(User(), profile, role);
-            Assert.True(result.ProfileCompleted);
-            Assert.DoesNotContain("CnicFront", result.MissingFields);
-            Assert.DoesNotContain("CnicBack", result.MissingFields);
-            Assert.False(result.RequiresCnicNumber);
-            Assert.True(result.UsesPlaceholderCnic);
+            Assert.False(_sut.UsesPlaceholderCnic(role));
+            var incomplete = _sut.Evaluate(
+                new ApplicationUser { Id = "u1", FirstName = "Ada", LastName = "Lovelace", Email = "ada@example.com" },
+                new UserProfile
+                {
+                    UserId = "u1",
+                    ProfileImageUrl = "/uploads/profiles/x.jpg",
+                    NtnNumber = "1234567-8"
+                },
+                role);
+            Assert.False(incomplete.ProfileCompleted);
+            Assert.Contains("Cnic", incomplete.MissingFields);
+            Assert.Contains("CnicFront", incomplete.MissingFields);
+            Assert.Contains("CnicBack", incomplete.MissingFields);
+            Assert.True(incomplete.RequiresCnicNumber);
+            Assert.False(incomplete.UsesPlaceholderCnic);
+
+            var complete = _sut.Evaluate(User(), CompleteDocs(withNtn: true), role);
+            Assert.True(complete.ProfileCompleted);
         }
 
         [Theory]

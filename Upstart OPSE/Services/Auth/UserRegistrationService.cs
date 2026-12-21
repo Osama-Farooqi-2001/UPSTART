@@ -63,13 +63,6 @@ namespace Upstart.Services.Auth
 
             var roleId = await ResolveRoleIdAsync(role) ?? throw new InvalidOperationException($"Role \"{role}\" was not found in SETUP_ROLES_MASTER. Seed roles first.");
 
-            // Marketing / Courier never collect CNIC — persist shared placeholder.
-            if (string.Equals(role, AppRoles.Marketing, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(role, AppRoles.Courier, StringComparison.OrdinalIgnoreCase))
-            {
-                model.CNIC = ProfileRequirementsService.PlaceholderCnic;
-            }
-
             var plainPassword = model.Password;
             var passwordHash = _passwordHasher.HashPassword(new ApplicationUser(), plainPassword);
 
@@ -142,10 +135,7 @@ namespace Upstart.Services.Auth
                 Username = null,
                 Password = placeholderHash,
                 Role = role,
-                CNIC = string.Equals(role, AppRoles.Marketing, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(role, AppRoles.Courier, StringComparison.OrdinalIgnoreCase)
-                        ? ProfileRequirementsService.PlaceholderCnic
-                        : request.CNIC,
+                CNIC = request.CNIC,
                 Address = request.Address,
                 DateOfBirth = request.DateOfBirth
             };

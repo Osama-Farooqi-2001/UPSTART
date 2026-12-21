@@ -8,8 +8,8 @@ namespace Upstart.Services.Platform
 {
     /// <summary>
     /// Centralized role-based profile requirements (single source of truth).
-    /// Mentor/Entrepreneur/Vendor: ProfilePicture + CNIC front/back PDFs (+ Vendor NTN/domain).
-    /// Marketing/Courier: ProfilePicture + NTN only (no CNIC number or CNIC PDFs; placeholder CNIC stored).
+    /// Mentor/Entrepreneur/Vendor/Marketing/Courier: ProfilePicture + CNIC number + CNIC front/back PDFs
+    /// (+ Vendor/Marketing/Courier NTN, + Vendor domain/category).
     /// Admin/SuperAdmin: skip completion entirely.
     /// </summary>
     public class ProfileRequirementsService : IProfileRequirementsService
@@ -30,13 +30,9 @@ namespace Upstart.Services.Platform
         };
 
         /// <summary>
-        /// Marketing / Courier: no CNIC textbox — this placeholder is persisted instead.
+        /// Legacy placeholder previously stored for Marketing / Courier. Those roles now collect a real CNIC.
         /// </summary>
-        private static readonly HashSet<string> PlaceholderCnicRoles = new(StringComparer.OrdinalIgnoreCase)
-        {
-            AppRoles.Courier,
-            AppRoles.Marketing
-        };
+        private static readonly HashSet<string> PlaceholderCnicRoles = new(StringComparer.OrdinalIgnoreCase);
 
         public const string PlaceholderCnic = "00000-0000000-0";
 
@@ -130,9 +126,9 @@ namespace Upstart.Services.Platform
             var usesPlaceholderCnic = UsesPlaceholderCnic(role);
 
             var required = new List<string> { "ProfilePicture" };
-            // Marketing / Courier skip CNIC PDF uploads entirely.
             if (!usesPlaceholderCnic)
             {
+                required.Add("Cnic");
                 required.Add("CnicFront");
                 required.Add("CnicBack");
             }
@@ -272,7 +268,8 @@ namespace Upstart.Services.Platform
                 "Phone" => !string.IsNullOrWhiteSpace(profile.DisplayPhone)
                            || !string.IsNullOrWhiteSpace(user.PhoneNumber),
                 "Address" => !string.IsNullOrWhiteSpace(user.Address),
-                "Cnic" => !string.IsNullOrWhiteSpace(user.CNIC),
+                "Cnic" => !string.IsNullOrWhiteSpace(user.CNIC)
+                           && !string.Equals(user.CNIC.Trim(), PlaceholderCnic, StringComparison.OrdinalIgnoreCase),
                 "Ntn" or "NtnNumber" => !string.IsNullOrWhiteSpace(profile.NtnNumber),
                 "Category" => !string.IsNullOrWhiteSpace(profile.Category),
                 "Domain" => !string.IsNullOrWhiteSpace(profile.Domain),
