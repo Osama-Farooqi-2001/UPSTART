@@ -54,6 +54,29 @@ namespace Upstart.Services.Platform
             var toUserIds = new List<string>();
             if (!string.IsNullOrWhiteSpace(request.ToUserId))
             {
+                if (isGuest)
+                {
+                    throw new InvalidOperationException("Sign in as an entrepreneur to inquire a provider.");
+                }
+
+                var target = await _context.SetupPlatformMaster.AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.UserId == request.ToUserId.Trim());
+                if (target == null)
+                {
+                    throw new InvalidOperationException("Provider not found.");
+                }
+
+                var targetRole = RoleNormalizer.Normalize(target.RoleName ?? string.Empty);
+                var allowedTarget =
+                    string.Equals(targetRole, AppRoles.Vendor, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(targetRole, AppRoles.Marketing, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(targetRole, AppRoles.Courier, StringComparison.OrdinalIgnoreCase);
+                if (!allowedTarget)
+                {
+                    throw new InvalidOperationException(
+                        "Direct inquiries can be sent to vendors, marketing providers, or couriers.");
+                }
+
                 toUserIds.Add(request.ToUserId.Trim());
             }
             else
@@ -67,6 +90,7 @@ namespace Upstart.Services.Platform
                 ? $"From: {guestName} <{guestEmail}>\n\n{message}"
                 : message;
 
+            var isSupportInquiry = string.IsNullOrWhiteSpace(request.ToUserId);
             var inquiry = new PlatformInquiry
             {
                 FromUserId = isGuest ? InquiryLimits.GuestUserId : fromUserId!,
@@ -74,7 +98,7 @@ namespace Upstart.Services.Platform
                 Message = body,
                 Category = category,
                 ToUserIds = string.Join(",", toUserIds.Distinct()),
-                CcAdminUserIds = string.Join(",", adminIds),
+                CcAdminUserIds = isSupportInquiry ? string.Join(",", adminIds) : string.Empty,
                 ToEmails = isGuest ? guestEmail : null,
                 Status = InquiryStatuses.Open,
                 CreatedAt = DateTime.UtcNow
@@ -103,17 +127,30 @@ namespace Upstart.Services.Platform
             }
 
             var role = RoleNormalizer.Normalize(target.RoleName ?? string.Empty);
-            if (!ServiceProviderRoles.All.Contains(role, StringComparer.OrdinalIgnoreCase)
-                && !string.Equals(role, AppRoles.Admin, StringComparison.OrdinalIgnoreCase))
+            var isVendor = string.Equals(role, AppRoles.Vendor, StringComparison.OrdinalIgnoreCase);
+            var isPricingProvider =
+                string.Equals(role, AppRoles.Marketing, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(role, AppRoles.Courier, StringComparison.OrdinalIgnoreCase);
+            if (!isVendor && !isPricingProvider)
             {
-                throw new InvalidOperationException("Quotes can only be sent to service providers.");
+                throw new InvalidOperationException(
+                    "Inquiries can be sent to vendors for bulk and pricing, or to marketing and courier providers for pricing.");
+            }
+
+            var category = string.IsNullOrWhiteSpace(request.Category)
+                ? (isVendor ? InquiryCategories.BulkQuote : InquiryCategories.Pricing)
+                : request.Category.Trim();
+            if (isPricingProvider
+                && !string.Equals(category, InquiryCategories.Pricing, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Marketing and courier inquiries are for pricing quotes.");
             }
 
             return await CreateAsync(fromUserId, new CreateInquiryRequest
             {
                 Subject = request.Subject,
                 Message = request.Message,
-                Category = string.IsNullOrWhiteSpace(request.Category) ? InquiryCategories.BulkQuote : request.Category,
+                Category = category,
                 ToUserId = request.ToUserId.Trim()
             });
         }
@@ -140,11 +177,12 @@ namespace Upstart.Services.Platform
                 .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
+            var adminIds = isAdmin ? await GetAdminUserIdsAsync() : new List<string>();
             var filtered = all.Where(i =>
             {
                 if (isAdmin)
                 {
-                    return true;
+                    return IsSupportInquiry(i, adminIds);
                 }
 
                 return SplitIds(i.ToUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase);
@@ -197,10 +235,9 @@ namespace Upstart.Services.Platform
 
         private void EnsureCanView(PlatformInquiry inquiry, string userId, bool isAdmin)
         {
-            if (isAdmin
-                || string.Equals(inquiry.FromUserId, userId, StringComparison.OrdinalIgnoreCase)
+            if (string.Equals(inquiry.FromUserId, userId, StringComparison.OrdinalIgnoreCase)
                 || SplitIds(inquiry.ToUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase)
-                || SplitIds(inquiry.CcAdminUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase))
+                || (isAdmin && SplitIds(inquiry.CcAdminUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase)))
             {
                 return;
             }
@@ -210,14 +247,21 @@ namespace Upstart.Services.Platform
 
         private void EnsureCanReply(PlatformInquiry inquiry, string userId, bool isAdmin)
         {
-            if (isAdmin
+            if (string.Equals(inquiry.FromUserId, userId, StringComparison.OrdinalIgnoreCase)
                 || SplitIds(inquiry.ToUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase)
-                || SplitIds(inquiry.CcAdminUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase))
+                || (isAdmin && SplitIds(inquiry.CcAdminUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase)))
             {
                 return;
             }
 
             throw new UnauthorizedAccessException("You cannot reply to this inquiry.");
+        }
+
+        private static bool IsSupportInquiry(PlatformInquiry inquiry, List<string> adminIds)
+        {
+            var recipients = SplitIds(inquiry.ToUserIds).ToList();
+            return recipients.Count > 0
+                && recipients.All(id => adminIds.Contains(id, StringComparer.OrdinalIgnoreCase));
         }
 
         private async Task NotifyNewInquiryAsync(PlatformInquiry inquiry, string senderDisplayName)
@@ -276,28 +320,9 @@ namespace Upstart.Services.Platform
             var replier = await _userManager.FindByIdAsync(replierUserId);
             var replierName = DisplayName(replier);
 
-            if (!string.IsNullOrWhiteSpace(inquiry.FromUserId)
-                && inquiry.FromUserId != InquiryLimits.GuestUserId)
-            {
-                await _notifications.NotifyUsersAsync(
-                    new[] { inquiry.FromUserId },
-                    $"Reply: {inquiry.Subject}",
-                    $"{replierName} replied to your inquiry.",
-                    replierUserId,
-                    NotificationTypes.Inquiry);
-
-                var sender = await _userManager.FindByIdAsync(inquiry.FromUserId);
-                if (sender?.Email != null)
-                {
-                    await TryEmailAsync(() => _emailService.SendInquiryReplyEmailAsync(
-                        sender.Email,
-                        DisplayName(sender),
-                        replierName,
-                        inquiry.Subject,
-                        replyMessage));
-                }
-            }
-            else if (!string.IsNullOrWhiteSpace(inquiry.ToEmails))
+            if (inquiry.FromUserId == InquiryLimits.GuestUserId
+                && !string.IsNullOrWhiteSpace(inquiry.ToEmails)
+                && !string.Equals(inquiry.FromUserId, replierUserId, StringComparison.OrdinalIgnoreCase))
             {
                 await TryEmailAsync(() => _emailService.SendInquiryReplyEmailAsync(
                     inquiry.ToEmails!,
@@ -305,6 +330,33 @@ namespace Upstart.Services.Platform
                     replierName,
                     inquiry.Subject,
                     replyMessage));
+                return;
+            }
+
+            var notifyIds = string.Equals(inquiry.FromUserId, replierUserId, StringComparison.OrdinalIgnoreCase)
+                ? SplitIds(inquiry.ToUserIds).ToList()
+                : new List<string> { inquiry.FromUserId };
+
+            foreach (var notifyId in notifyIds.Where(id =>
+                         !string.IsNullOrWhiteSpace(id) && id != InquiryLimits.GuestUserId))
+            {
+                await _notifications.NotifyUsersAsync(
+                    new[] { notifyId },
+                    $"Reply: {inquiry.Subject}",
+                    $"{replierName} replied to the inquiry.",
+                    replierUserId,
+                    NotificationTypes.Inquiry);
+
+                var recipient = await _userManager.FindByIdAsync(notifyId);
+                if (recipient?.Email != null)
+                {
+                    await TryEmailAsync(() => _emailService.SendInquiryReplyEmailAsync(
+                        recipient.Email,
+                        DisplayName(recipient),
+                        replierName,
+                        inquiry.Subject,
+                        replyMessage));
+                }
             }
         }
 
