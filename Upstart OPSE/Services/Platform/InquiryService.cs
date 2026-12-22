@@ -69,12 +69,13 @@ namespace Upstart.Services.Platform
                 var targetRole = RoleNormalizer.Normalize(target.RoleName ?? string.Empty);
                 var allowedTarget =
                     string.Equals(targetRole, AppRoles.Vendor, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(targetRole, AppRoles.Mentor, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(targetRole, AppRoles.Marketing, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(targetRole, AppRoles.Courier, StringComparison.OrdinalIgnoreCase);
                 if (!allowedTarget)
                 {
                     throw new InvalidOperationException(
-                        "Direct inquiries can be sent to vendors, marketing providers, or couriers.");
+                        "Direct inquiries can be sent to vendors, mentors, marketing providers, or couriers.");
                 }
 
                 toUserIds.Add(request.ToUserId.Trim());
@@ -128,17 +129,18 @@ namespace Upstart.Services.Platform
 
             var role = RoleNormalizer.Normalize(target.RoleName ?? string.Empty);
             var isVendor = string.Equals(role, AppRoles.Vendor, StringComparison.OrdinalIgnoreCase);
+            var isMentor = string.Equals(role, AppRoles.Mentor, StringComparison.OrdinalIgnoreCase);
             var isPricingProvider =
                 string.Equals(role, AppRoles.Marketing, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(role, AppRoles.Courier, StringComparison.OrdinalIgnoreCase);
-            if (!isVendor && !isPricingProvider)
+            if (!isVendor && !isMentor && !isPricingProvider)
             {
                 throw new InvalidOperationException(
-                    "Inquiries can be sent to vendors for bulk and pricing, or to marketing and courier providers for pricing.");
+                    "Inquiries can be sent to vendors, mentors, marketing providers, or couriers.");
             }
 
             var category = string.IsNullOrWhiteSpace(request.Category)
-                ? (isVendor ? InquiryCategories.BulkQuote : InquiryCategories.Pricing)
+                ? (isVendor ? InquiryCategories.BulkQuote : isMentor ? InquiryCategories.General : InquiryCategories.Pricing)
                 : request.Category.Trim();
             if (isPricingProvider
                 && !string.Equals(category, InquiryCategories.Pricing, StringComparison.OrdinalIgnoreCase))
