@@ -109,7 +109,11 @@ namespace Upstart.Services.Platform
             await _context.SaveChangesAsync();
 
             await NotifyNewInquiryAsync(inquiry, guestName);
-            return await MapDetailAsync(inquiry);
+            if (!isGuest)
+            {
+                await UpsertReadAsync(fromUserId!, inquiry.InquiryId);
+            }
+            return await MapDetailAsync(inquiry, fromUserId);
         }
 
         public async Task<InquiryDetailDto> CreateQuoteAsync(string fromUserId, CreateQuoteInquiryRequest request)
@@ -161,42 +165,46 @@ namespace Upstart.Services.Platform
         {
             var rows = await _context.PlatformInquiries.AsNoTracking()
                 .Where(i => i.FromUserId == userId)
-                .OrderByDescending(i => i.CreatedAt)
                 .ToListAsync();
 
-            var result = new List<InquiryListItemDto>();
-            foreach (var row in rows)
-            {
-                result.Add(await MapListItemAsync(row));
-            }
-
-            return result;
+            return await MapListItemsAsync(rows, userId);
         }
 
         public async Task<List<InquiryListItemDto>> GetInboxAsync(string userId, bool isAdmin)
         {
-            var all = await _context.PlatformInquiries.AsNoTracking()
-                .OrderByDescending(i => i.CreatedAt)
+            var rows = await LoadInboxRowsAsync(userId, isAdmin);
+            return await MapListItemsAsync(rows, userId);
+        }
+
+        public async Task<List<InquiryListItemDto>> GetThreadsAsync(string userId, bool isAdmin)
+        {
+            var mine = await _context.PlatformInquiries.AsNoTracking()
+                .Where(i => i.FromUserId == userId)
                 .ToListAsync();
+            var inbox = await LoadInboxRowsAsync(userId, isAdmin);
+            var merged = mine
+                .Concat(inbox)
+                .GroupBy(i => i.InquiryId)
+                .Select(g => g.First())
+                .ToList();
 
-            var adminIds = isAdmin ? await GetAdminUserIdsAsync() : new List<string>();
-            var filtered = all.Where(i =>
-            {
-                if (isAdmin)
-                {
-                    return IsSupportInquiry(i, adminIds);
-                }
+            return await MapListItemsAsync(merged, userId);
+        }
 
-                return SplitIds(i.ToUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase);
-            }).ToList();
+        public async Task<int> GetUnreadCountAsync(string userId, bool isAdmin)
+        {
+            var threads = await GetThreadsAsync(userId, isAdmin);
+            return threads.Sum(t => t.UnreadCount);
+        }
 
-            var result = new List<InquiryListItemDto>();
-            foreach (var row in filtered)
-            {
-                result.Add(await MapListItemAsync(row));
-            }
+        public async Task MarkReadAsync(string userId, int inquiryId, bool isAdmin)
+        {
+            var inquiry = await _context.PlatformInquiries.AsNoTracking()
+                .FirstOrDefaultAsync(i => i.InquiryId == inquiryId)
+                ?? throw new InvalidOperationException("Inquiry not found.");
 
-            return result;
+            EnsureCanView(inquiry, userId, isAdmin);
+            await UpsertReadAsync(userId, inquiryId);
         }
 
         public async Task<InquiryDetailDto> GetDetailAsync(string userId, int inquiryId, bool isAdmin)
@@ -206,13 +214,14 @@ namespace Upstart.Services.Platform
                 ?? throw new InvalidOperationException("Inquiry not found.");
 
             EnsureCanView(inquiry, userId, isAdmin);
-            return await MapDetailAsync(inquiry);
+            await UpsertReadAsync(userId, inquiryId);
+            return await MapDetailAsync(inquiry, userId);
         }
 
         public async Task<InquiryDetailDto> ReplyAsync(string userId, int inquiryId, ReplyInquiryRequest request, bool isAdmin)
         {
             request ??= new ReplyInquiryRequest();
-            var message = RequireMessage(request.Message);
+            var message = RequireReply(request.Message);
 
             var inquiry = await _context.PlatformInquiries
                 .FirstOrDefaultAsync(i => i.InquiryId == inquiryId)
@@ -230,9 +239,10 @@ namespace Upstart.Services.Platform
 
             inquiry.Status = InquiryStatuses.Replied;
             await _context.SaveChangesAsync();
+            await UpsertReadAsync(userId, inquiryId);
 
             await NotifyReplyAsync(inquiry, userId, message);
-            return await MapDetailAsync(inquiry);
+            return await MapDetailAsync(inquiry, userId);
         }
 
         private void EnsureCanView(PlatformInquiry inquiry, string userId, bool isAdmin)
@@ -362,17 +372,103 @@ namespace Upstart.Services.Platform
             }
         }
 
-        private async Task<InquiryListItemDto> MapListItemAsync(PlatformInquiry inquiry)
+        private async Task<List<PlatformInquiry>> LoadInboxRowsAsync(string userId, bool isAdmin)
         {
-            var replyCount = await _context.PlatformInquiryReplies.AsNoTracking()
-                .CountAsync(r => r.InquiryId == inquiry.InquiryId);
+            var all = await _context.PlatformInquiries.AsNoTracking().ToListAsync();
+            var adminIds = isAdmin ? await GetAdminUserIdsAsync() : new List<string>();
+            return all.Where(i =>
+            {
+                if (isAdmin)
+                {
+                    return IsSupportInquiry(i, adminIds);
+                }
 
+                return SplitIds(i.ToUserIds).Contains(userId, StringComparer.OrdinalIgnoreCase);
+            }).ToList();
+        }
+
+        private async Task<List<InquiryListItemDto>> MapListItemsAsync(List<PlatformInquiry> rows, string viewerUserId)
+        {
+            if (rows.Count == 0)
+            {
+                return new List<InquiryListItemDto>();
+            }
+
+            var inquiryIds = rows.Select(r => r.InquiryId).ToList();
+            var replies = await _context.PlatformInquiryReplies.AsNoTracking()
+                .Where(r => inquiryIds.Contains(r.InquiryId))
+                .ToListAsync();
+            var repliesByInquiry = replies
+                .GroupBy(r => r.InquiryId)
+                .ToDictionary(g => g.Key, g => g.OrderBy(r => r.CreatedAt).ToList());
+
+            Dictionary<int, DateTime> reads;
+            try
+            {
+                reads = await _context.PlatformInquiryReads.AsNoTracking()
+                    .Where(r => r.UserId == viewerUserId && inquiryIds.Contains(r.InquiryId))
+                    .ToDictionaryAsync(r => r.InquiryId, r => r.LastReadAt);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Inquiry read state is unavailable.");
+                reads = new Dictionary<int, DateTime>();
+            }
+
+            var userIds = rows
+                .SelectMany(r => SplitIds(r.ToUserIds).Append(r.FromUserId))
+                .Where(id => !string.IsNullOrWhiteSpace(id) && id != InquiryLimits.GuestUserId)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var id in userIds)
+            {
+                names[id] = await ResolveNameAsync(id);
+            }
+
+            var roles = await _context.SetupPlatformMaster.AsNoTracking()
+                .Where(p => userIds.Contains(p.UserId))
+                .ToDictionaryAsync(p => p.UserId, p => RoleNormalizer.Normalize(p.RoleName));
+
+            var adminIds = await GetAdminUserIdsAsync();
+            var result = new List<InquiryListItemDto>();
+            foreach (var row in rows)
+            {
+                repliesByInquiry.TryGetValue(row.InquiryId, out var threadReplies);
+                threadReplies ??= new List<PlatformInquiryReply>();
+                reads.TryGetValue(row.InquiryId, out var lastReadAt);
+                result.Add(MapListItem(row, threadReplies, lastReadAt == default ? null : lastReadAt, viewerUserId, names, roles, adminIds));
+            }
+
+            return result
+                .OrderByDescending(i => i.LastMessageAt)
+                .ToList();
+        }
+
+        private static InquiryListItemDto MapListItem(
+            PlatformInquiry inquiry,
+            List<PlatformInquiryReply> replies,
+            DateTime? lastReadAt,
+            string viewerUserId,
+            Dictionary<string, string> names,
+            Dictionary<string, string> roles,
+            List<string> adminIds)
+        {
             var fromName = inquiry.FromUserId == InquiryLimits.GuestUserId
                 ? ExtractGuestName(inquiry.Message)
-                : await ResolveNameAsync(inquiry.FromUserId);
+                : names.GetValueOrDefault(inquiry.FromUserId) ?? "User";
 
             var toId = SplitIds(inquiry.ToUserIds).FirstOrDefault();
-            var toName = toId != null ? await ResolveNameAsync(toId) : null;
+            var isSupport = IsSupportInquiry(inquiry, adminIds);
+            var toName = isSupport
+                ? "Upstart Support"
+                : toId != null ? names.GetValueOrDefault(toId) ?? "User" : null;
+
+            var lastReply = replies.LastOrDefault();
+            var lastMessage = lastReply?.Message ?? inquiry.Message;
+            var lastMessageAt = lastReply?.CreatedAt ?? inquiry.CreatedAt;
+            var unread = CountUnread(inquiry, replies, lastReadAt, viewerUserId);
 
             return new InquiryListItemDto
             {
@@ -384,16 +480,30 @@ namespace Upstart.Services.Platform
                 FromUserId = inquiry.FromUserId,
                 FromName = fromName,
                 FromEmail = inquiry.ToEmails,
+                FromRole = inquiry.FromUserId == InquiryLimits.GuestUserId
+                    ? "Guest"
+                    : roles.GetValueOrDefault(inquiry.FromUserId),
                 ToUserId = toId,
                 ToName = toName,
+                ToRole = isSupport ? "Support" : toId != null ? roles.GetValueOrDefault(toId) : null,
                 Preview = Truncate(inquiry.Message, 140),
-                ReplyCount = replyCount
+                LastMessage = Truncate(lastMessage, 140),
+                LastMessageAt = lastMessageAt,
+                ReplyCount = replies.Count,
+                UnreadCount = unread,
+                IsSupport = isSupport
             };
         }
 
-        private async Task<InquiryDetailDto> MapDetailAsync(PlatformInquiry inquiry)
+        private async Task<InquiryListItemDto> MapListItemAsync(PlatformInquiry inquiry, string viewerUserId)
         {
-            var list = await MapListItemAsync(inquiry);
+            var mapped = await MapListItemsAsync(new List<PlatformInquiry> { inquiry }, viewerUserId ?? string.Empty);
+            return mapped[0];
+        }
+
+        private async Task<InquiryDetailDto> MapDetailAsync(PlatformInquiry inquiry, string? viewerUserId)
+        {
+            var list = await MapListItemAsync(inquiry, viewerUserId ?? string.Empty);
             var replies = await _context.PlatformInquiryReplies.AsNoTracking()
                 .Where(r => r.InquiryId == inquiry.InquiryId)
                 .OrderBy(r => r.CreatedAt)
@@ -422,13 +532,72 @@ namespace Upstart.Services.Platform
                 FromUserId = list.FromUserId,
                 FromName = list.FromName,
                 FromEmail = list.FromEmail,
+                FromRole = list.FromRole,
                 ToUserId = list.ToUserId,
                 ToName = list.ToName,
+                ToRole = list.ToRole,
                 Preview = list.Preview,
+                LastMessage = list.LastMessage,
+                LastMessageAt = list.LastMessageAt,
                 ReplyCount = list.ReplyCount,
+                UnreadCount = 0,
+                IsSupport = list.IsSupport,
                 Message = inquiry.Message,
                 Replies = replyDtos
             };
+        }
+
+        private static int CountUnread(
+            PlatformInquiry inquiry,
+            List<PlatformInquiryReply> replies,
+            DateTime? lastReadAt,
+            string viewerUserId)
+        {
+            var unread = 0;
+            if (!string.Equals(inquiry.FromUserId, viewerUserId, StringComparison.OrdinalIgnoreCase)
+                && (lastReadAt == null || inquiry.CreatedAt > lastReadAt))
+            {
+                unread++;
+            }
+
+            unread += replies.Count(r =>
+                !string.Equals(r.FromUserId, viewerUserId, StringComparison.OrdinalIgnoreCase)
+                && (lastReadAt == null || r.CreatedAt > lastReadAt));
+
+            return unread;
+        }
+
+        private async Task UpsertReadAsync(string userId, int inquiryId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return;
+            }
+
+            var existing = await _context.PlatformInquiryReads
+                .FirstOrDefaultAsync(r => r.InquiryId == inquiryId && r.UserId == userId);
+            if (existing == null)
+            {
+                _context.PlatformInquiryReads.Add(new PlatformInquiryRead
+                {
+                    InquiryId = inquiryId,
+                    UserId = userId,
+                    LastReadAt = DateTime.UtcNow
+                });
+            }
+            else
+            {
+                existing.LastReadAt = DateTime.UtcNow;
+            }
+
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Inquiry read state could not be saved.");
+            }
         }
 
         private async Task<List<string>> GetAdminUserIdsAsync()
@@ -493,6 +662,19 @@ namespace Upstart.Services.Platform
             if (value.Length < 5)
             {
                 throw new InvalidOperationException("Message must be at least 5 characters.");
+            }
+
+            return value.Length > InquiryLimits.MessageMaxLength
+                ? value[..InquiryLimits.MessageMaxLength]
+                : value;
+        }
+
+        private static string RequireReply(string? message)
+        {
+            var value = (message ?? string.Empty).Trim();
+            if (value.Length < 1)
+            {
+                throw new InvalidOperationException("Message is required.");
             }
 
             return value.Length > InquiryLimits.MessageMaxLength
