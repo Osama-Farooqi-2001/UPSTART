@@ -57,6 +57,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
 
     public DbSet<PlatformInquiry> PlatformInquiries { get; set; } = null!;
     public DbSet<PlatformInquiryReply> PlatformInquiryReplies { get; set; } = null!;
+    public DbSet<PlatformInquiryRead> PlatformInquiryReads { get; set; } = null!;
     public DbSet<MentorWeeklyTemplate> MentorWeeklyTemplates { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -130,6 +131,11 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
                 .IsUnique()
                 .HasDatabaseName("UX_PLATFORM_MENTOR_BOOKINGS_ActiveSlot")
                 .HasFilter("[Status] <> N'Cancelled' AND [Status] <> N'Rejected' AND [Status] <> N'Expired'");
+        });
+
+        builder.Entity<PlatformInquiryRead>(entity =>
+        {
+            entity.HasKey(r => new { r.InquiryId, r.UserId });
         });
 
         builder.Entity<UserNotification>()

@@ -44,8 +44,14 @@ namespace Upstart.Models.Platform
         public string? FromEmail { get; set; }
         public string? ToUserId { get; set; }
         public string? ToName { get; set; }
+        public string? FromRole { get; set; }
+        public string? ToRole { get; set; }
         public string Preview { get; set; } = string.Empty;
+        public string LastMessage { get; set; } = string.Empty;
+        public DateTime LastMessageAt { get; set; }
         public int ReplyCount { get; set; }
+        public int UnreadCount { get; set; }
+        public bool IsSupport { get; set; }
     }
 
     public class InquiryDetailDto : InquiryListItemDto

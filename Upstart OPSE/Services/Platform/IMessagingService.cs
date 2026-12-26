@@ -15,6 +15,7 @@ namespace Upstart.Services.Platform
         Task<object> StartConversationAsync(string userId, StartConversationRequest request);
         Task<object> SendMessageAsync(string userId, int conversationId, SendMessageRequest request);
         Task MarkReadAsync(string userId, int conversationId);
+        Task<int> GetUnreadCountAsync(string userId);
         Task ProcessUnreadEscalationsAsync(CancellationToken cancellationToken);
     }
 }

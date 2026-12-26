@@ -174,6 +174,7 @@ namespace Upstart.Services.Platform
             try
             {
                 await EnsureSupportConversationAsync(newUserId, supportId);
+                await CollapseDuplicateSupportThreadsAsync(newUserId, supportId);
             }
             finally
             {
@@ -281,10 +282,11 @@ namespace Upstart.Services.Platform
 
                 var hasOverHour = thread.Any(m => !m.IsRead && m.SenderId != viewer && DateTime.UtcNow - m.SentAt > TimeSpan.FromHours(1));
 
+                var peerIsSupportAccount = !viewingAsSupport && otherId == supportId;
                 string display;
-                if (c.IsSupportThread && !viewingAsSupport)
+                if (peerIsSupportAccount)
                 {
-                    display = c.Title ?? SupportAccount.ThreadTitle;
+                    display = SupportAccount.ThreadTitle;
                 }
                 else
                 {
@@ -300,10 +302,10 @@ namespace Upstart.Services.Platform
                     Id = c.Id,
                     OtherUserId = otherId,
                     OtherDisplayName = display,
-                    OtherRole = c.IsSupportThread && !viewingAsSupport ? "Support" : role,
-                    Title = c.Title,
-                    IsPinned = !viewingAsSupport && (c.IsPinned || c.IsSupportThread),
-                    IsSupportThread = c.IsSupportThread,
+                    OtherRole = peerIsSupportAccount ? "Support" : role,
+                    Title = peerIsSupportAccount ? SupportAccount.ThreadTitle : c.Title,
+                    IsPinned = !viewingAsSupport && (c.IsPinned || peerIsSupportAccount),
+                    IsSupportThread = peerIsSupportAccount || c.IsSupportThread,
                     ViewedAsSupport = viewingAsSupport,
                     LastMessageAt = c.LastMessageAt,
                     LastMessagePreview = thread.FirstOrDefault()?.Content,
@@ -348,7 +350,7 @@ namespace Upstart.Services.Platform
                 .Where(u => u.Id == otherId)
                 .Select(u => new { u.Id, u.UserName, u.FirstName, u.LastName })
                 .FirstOrDefaultAsync();
-            var otherDisplay = isSupportThread && actorId != supportId
+            var otherDisplay = (isSupportThread || otherId == supportId) && actorId != supportId
                 ? SupportAccount.ThreadTitle
                 : string.Join(' ', new[] { otherUser?.FirstName, otherUser?.LastName }
                     .Where(p => !string.IsNullOrWhiteSpace(p)));
@@ -386,7 +388,7 @@ namespace Upstart.Services.Platform
                     conversation.IsSupportThread,
                     otherUserId = otherId,
                     otherDisplayName = otherDisplay,
-                    otherRole = isSupportThread && actorId != supportId ? "Support" : null
+                    otherRole = (isSupportThread || otherId == supportId) && actorId != supportId ? "Support" : null
                 },
                 participantAId = conversation.ParticipantAId,
                 participantBId = conversation.ParticipantBId,
@@ -473,6 +475,12 @@ namespace Upstart.Services.Platform
                 message.IsRead,
                 message.IsPinned
             };
+        }
+
+        public async Task<int> GetUnreadCountAsync(string userId)
+        {
+            var conversations = await GetConversationsAsync(userId);
+            return conversations.Sum(c => c.UnreadCount);
         }
 
         public async Task MarkReadAsync(string userId, int conversationId)
@@ -648,6 +656,88 @@ namespace Upstart.Services.Platform
 
         private static bool IsWelcome(PlatformMessage message, string supportId) => message.SenderId == supportId && message.Content == SupportAccount.WelcomeMessage;
 
+        /// <summary>
+        /// Older inboxes could keep both the shared Upstart Support thread and a second
+        /// conversation with the same support account or a legacy per-admin support seed.
+        /// Merge those into the single canonical support thread.
+        /// </summary>
+        private async Task CollapseDuplicateSupportThreadsAsync(string userId, string supportId)
+        {
+            var mine = await _context.PlatformConversations
+                .Where(c => c.ParticipantAId == userId || c.ParticipantBId == userId)
+                .ToListAsync();
+
+            var supportLike = mine.Where(c => IsSupportLikeConversation(c, userId, supportId)).ToList();
+            if (supportLike.Count == 0)
+            {
+                return;
+            }
+
+            var canonical = supportLike.FirstOrDefault(c => OtherParticipantId(c, userId) == supportId)
+                ?? await EnsureSupportConversationAsync(userId, supportId);
+
+            foreach (var extra in supportLike.Where(c => c.Id != canonical.Id).ToList())
+            {
+                await MergeConversationIntoAsync(canonical, extra, supportId);
+            }
+
+            var (orderedA, orderedB) = OrderParticipants(userId, supportId);
+            canonical.ParticipantAId = orderedA;
+            canonical.ParticipantBId = orderedB;
+            canonical.IsSupportThread = true;
+            canonical.IsPinned = true;
+            canonical.Title = SupportAccount.ThreadTitle;
+
+            await _context.SaveChangesAsync();
+        }
+
+        private static bool IsSupportLikeConversation(PlatformConversation conversation, string userId, string supportId)
+        {
+            var otherId = OtherParticipantId(conversation, userId);
+            return otherId == supportId
+                || conversation.IsSupportThread
+                || string.Equals(conversation.Title, SupportAccount.ThreadTitle, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string OtherParticipantId(PlatformConversation conversation, string userId) =>
+            conversation.ParticipantAId == userId ? conversation.ParticipantBId : conversation.ParticipantAId;
+
+        private async Task MergeConversationIntoAsync(PlatformConversation keep, PlatformConversation drop, string supportId)
+        {
+            var keepMessages = await _context.PlatformMessages
+                .Where(m => m.ConversationId == keep.Id)
+                .ToListAsync();
+            var dropMessages = await _context.PlatformMessages
+                .Where(m => m.ConversationId == drop.Id)
+                .ToListAsync();
+            var keepHasWelcome = keepMessages.Any(m => IsWelcome(m, supportId));
+
+            foreach (var message in dropMessages)
+            {
+                if (keepHasWelcome && IsWelcome(message, supportId))
+                {
+                    _context.PlatformMessages.Remove(message);
+                    continue;
+                }
+
+                message.ConversationId = keep.Id;
+                if (IsWelcome(message, supportId))
+                {
+                    keepHasWelcome = true;
+                }
+            }
+
+            if (drop.LastMessageAt != null
+                && (keep.LastMessageAt == null || drop.LastMessageAt > keep.LastMessageAt))
+            {
+                keep.LastMessageAt = drop.LastMessageAt;
+            }
+
+            await _context.SaveChangesAsync();
+            _context.PlatformConversations.Remove(drop);
+            await _context.SaveChangesAsync();
+        }
+
         private async Task<PlatformConversation> EnsureSupportConversationAsync(string userId, string supportId)
         {
             var conversation = await EnsureConversationAsync(userId, supportId, SupportAccount.ThreadTitle, pin: true, isSupport: true);
@@ -691,7 +781,9 @@ namespace Upstart.Services.Platform
         {
             var (a, b) = OrderParticipants(userId, otherUserId);
 
-            var existing = await _context.PlatformConversations.FirstOrDefaultAsync(c => c.ParticipantAId == a && c.ParticipantBId == b);
+            var existing = await _context.PlatformConversations.FirstOrDefaultAsync(c =>
+                (c.ParticipantAId == a && c.ParticipantBId == b)
+                || (c.ParticipantAId == b && c.ParticipantBId == a));
 
             if (existing != null)
             {
@@ -739,7 +831,9 @@ namespace Upstart.Services.Platform
             {
                 // Race on unique index — drop our failed insert and re-read
                 _context.Entry(conversation).State = EntityState.Detached;
-                existing = await _context.PlatformConversations.FirstAsync(c => c.ParticipantAId == a && c.ParticipantBId == b);
+                existing = await _context.PlatformConversations.FirstAsync(c =>
+                    (c.ParticipantAId == a && c.ParticipantBId == b)
+                    || (c.ParticipantAId == b && c.ParticipantBId == a));
                 return existing;
             }
 

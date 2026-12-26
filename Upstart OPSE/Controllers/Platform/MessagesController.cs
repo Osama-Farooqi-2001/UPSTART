@@ -15,6 +15,14 @@ namespace Upstart.Controllers.Platform
 
         public MessagesController(IMessagingService messaging) => _messaging = messaging;
 
+        [HttpGet("unread-count")]
+        public async Task<IActionResult> UnreadCount()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+            var count = await _messaging.GetUnreadCountAsync(userId);
+            return Ok(new { count, unreadCount = count });
+        }
+
         [HttpGet("conversations")]
         public async Task<IActionResult> List()
         {

@@ -76,6 +76,26 @@ namespace Upstart.Controllers.Platform
             return Ok(new { count = items.Count, items });
         }
 
+        [HttpGet("threads")]
+        [Authorize]
+        public async Task<IActionResult> Threads()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
+            var items = await _inquiryService.GetThreadsAsync(userId, IsAdmin());
+
+            return Ok(new { count = items.Count, items });
+        }
+
+        [HttpGet("unread-count")]
+        [Authorize]
+        public async Task<IActionResult> UnreadCount()
+        {
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+            var count = await _inquiryService.GetUnreadCountAsync(userId, IsAdmin());
+            return Ok(new { count, unreadCount = count });
+        }
+
         [HttpGet("{id:int}")]
         [Authorize]
         public async Task<IActionResult> Detail(int id)
@@ -87,6 +107,26 @@ namespace Upstart.Controllers.Platform
                 var item = await _inquiryService.GetDetailAsync(userId, id, IsAdmin());
 
                 return Ok(new { success = true, inquiry = item, item });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpPost("{id:int}/read")]
+        [Authorize]
+        public async Task<IActionResult> MarkRead(int id)
+        {
+            try
+            {
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+                await _inquiryService.MarkReadAsync(userId, id, IsAdmin());
+                return Ok(new { success = true });
             }
             catch (UnauthorizedAccessException ex)
             {
