@@ -145,6 +145,7 @@ namespace Upstart.Models.Platform
         public string Role { get; set; } = string.Empty;
         public string? Bio { get; set; }
         public string? ProfileImageUrl { get; set; }
+        public string? BannerImageUrl { get; set; }
 
         /// <summary>Account verification (Users.IsVerified, not the document workflow).</summary>
         public bool IsVerified { get; set; }

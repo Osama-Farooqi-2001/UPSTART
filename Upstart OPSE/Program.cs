@@ -342,6 +342,7 @@ var app = builder.Build();
 // IdentitySeeder is no longer used at startup.
 await Upstart.Services.Platform.ReportProcedureInstaller.EnsureAsync(app.Services);
 await Upstart.Services.Platform.InquirySchemaInstaller.EnsureAsync(app.Services);
+await Upstart.Services.Platform.ProfileBannerSchemaInstaller.EnsureAsync(app.Services);
 
 // Must run first so Connection.RemoteIpAddress and X-Forwarded-For resolve correctly.
 app.UseForwardedHeaders();

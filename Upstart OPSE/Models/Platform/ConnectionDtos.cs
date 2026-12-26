@@ -83,4 +83,9 @@ namespace Upstart.Models.Platform
         public string ConnectionStatus { get; set; } = ConnectionRelationshipStatuses.None;
         public int? ConnectionId { get; set; }
     }
+
+    public class ConnectionStatusBatchRequest
+    {
+        public List<string> UserIds { get; set; } = new();
+    }
 }

@@ -84,6 +84,43 @@ namespace Upstart.Controllers.Platform
             return Ok(status);
         }
 
+        [HttpPost("status/batch")]
+        public async Task<IActionResult> GetStatusBatch([FromBody] ConnectionStatusBatchRequest request)
+        {
+            const int maxUsers = 500;
+            if (request.UserIds.Count > maxUsers)
+            {
+                return BadRequest(new { success = false, message = $"Request at most {maxUsers} users at a time." });
+            }
+
+            var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
+            var items = await _connectionService.GetRelationshipStatusesAsync(userId, request.UserIds);
+
+            return Ok(new { count = items.Count, items, statuses = items });
+        }
+
+        [HttpPost("{connectionId:int}/revoke")]
+        public async Task<IActionResult> Revoke(int connectionId)
+        {
+            try
+            {
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
+                var connection = await _connectionService.RevokeAsync(userId, connectionId);
+
+                return Ok(new { success = true, connection, request = connection });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
         [HttpPost("{connectionId:int}/accept")]
         [HttpPost("requests/{connectionId:int}/accept")]
         [HttpPut("requests/{connectionId:int}/accept")]

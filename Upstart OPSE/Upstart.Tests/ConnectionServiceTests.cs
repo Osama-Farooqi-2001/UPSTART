@@ -428,6 +428,67 @@ namespace Upstart.Tests
                 n.Title.Contains("declined", StringComparison.OrdinalIgnoreCase));
         }
 
+        [Theory]
+        [InlineData("e1")]
+        [InlineData("m1")]
+        public async Task Either_participant_can_revoke_accepted_connection(string actor)
+        {
+            await using var db = CreateContext();
+            await SeedPairAsync(db, "e1", "m1", AppRoles.Mentor);
+            var (sut, _, _) = CreateSut(db, new Dictionary<string, string>
+            {
+                ["e1"] = AppRoles.Entrepreneur,
+                ["m1"] = AppRoles.Mentor
+            });
+            var request = await sut.SendRequestAsync("e1", new CreateConnectionRequest { TargetUserId = "m1" });
+
+            // Pending requests are cancelled or declined, not revoked.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RevokeAsync(actor, request.Id));
+
+            await sut.AcceptAsync("m1", request.Id);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => sut.RevokeAsync("outsider", request.Id));
+            await sut.RevokeAsync(actor, request.Id);
+
+            Assert.Equal(ConnectionRelationshipStatuses.None,
+                (await sut.GetRelationshipStatusAsync("e1", "m1")).ConnectionStatus);
+            Assert.Empty(await sut.GetMyConnectionsAsync("m1"));
+        }
+
+        [Fact]
+        public async Task Batch_status_matches_single_status()
+        {
+            await using var db = CreateContext();
+            var now = DateTime.UtcNow;
+            UserConnection Row(string from, string to, string status, int age) => new()
+            {
+                RequesterUserId = from,
+                TargetUserId = to,
+                Status = status,
+                CreatedAt = now.AddDays(-age),
+                UpdatedAt = now.AddDays(-age)
+            };
+            db.UserConnections.AddRange(
+                Row("me", "a", ConnectionStatuses.Declined, 5),
+                Row("a", "me", ConnectionStatuses.Accepted, 1),
+                Row("me", "b", ConnectionStatuses.Pending, 1),
+                Row("c", "me", ConnectionStatuses.Pending, 1),
+                Row("a", "d", ConnectionStatuses.Accepted, 1));
+            await db.SaveChangesAsync();
+            var (sut, _, _) = CreateSut(db, new Dictionary<string, string>());
+
+            var batch = await sut.GetRelationshipStatusesAsync("me", new[] { "a", "b", "c", "d", " a ", "" });
+
+            Assert.Equal(new[] { "a", "b", "c", "d" }, batch.Select(s => s.OtherUserId));
+            foreach (var item in batch)
+            {
+                var single = await sut.GetRelationshipStatusAsync("me", item.OtherUserId);
+                Assert.Equal(single.ConnectionStatus, item.ConnectionStatus);
+                Assert.Equal(single.ConnectionId, item.ConnectionId);
+            }
+            Assert.Equal(ConnectionRelationshipStatuses.Connected, batch[0].ConnectionStatus);
+            Assert.Equal(ConnectionRelationshipStatuses.None, batch[3].ConnectionStatus);
+        }
+
         [Fact]
         public async Task Connection_status_labels()
         {

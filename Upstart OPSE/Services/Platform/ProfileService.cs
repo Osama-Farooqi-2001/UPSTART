@@ -16,6 +16,12 @@ namespace Upstart.Services.Platform
         {
             "image/jpeg", "image/png", "image/webp"
         };
+        // Banners also allow GIF, matching the formats offered by the profile page.
+        private static readonly string[] AllowedBannerExtensions = { ".jpg", ".jpeg", ".png", ".webp", ".gif" };
+        private static readonly string[] AllowedBannerMimeTypes =
+        {
+            "image/jpeg", "image/png", "image/webp", "image/gif"
+        };
         private static readonly string[] AllowedCnicExtensions = { ".pdf" };
         private static readonly string[] AllowedCnicMimeTypes =
         {
@@ -364,7 +370,7 @@ namespace Upstart.Services.Platform
 
         public async Task<string> UploadProfileImageAsync(string userId, IFormFile file, IWebHostEnvironment env)
         {
-            var url = await SavePublicImageAsync(file, env, userId);
+            var url = await SavePublicImageAsync(file, env, "profiles", AllowedImageExtensions, AllowedImageMimeTypes);
 
             var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId)
                 ?? throw new InvalidOperationException("User not found.");
@@ -375,6 +381,36 @@ namespace Upstart.Services.Platform
             profile.ProfileImageUrl = url;
             profile.UpdatedAt = DateTime.UtcNow;
             ApplyCompletionFlag(user, profile, role, isSuperAdmin);
+
+            await _context.SaveChangesAsync();
+            await _roleMasterSync.SyncUserAsync(userId);
+            return url;
+        }
+
+        public async Task RemoveProfileImageAsync(string userId)
+        {
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId)
+                ?? throw new InvalidOperationException("User not found.");
+            var profile = await GetOrCreateProfileAsync(userId);
+            var role = await _roleService.GetUserRoleAsync(userId);
+            var isSuperAdmin = await _roleService.IsSuperAdminAsync(userId);
+
+            profile.ProfileImageUrl = null;
+            profile.UpdatedAt = DateTime.UtcNow;
+            // The picture is a required document for most roles, so completion must be re-evaluated.
+            ApplyCompletionFlag(user, profile, role, isSuperAdmin);
+
+            await _context.SaveChangesAsync();
+            await _roleMasterSync.SyncUserAsync(userId);
+        }
+
+        public async Task<string> UploadBannerImageAsync(string userId, IFormFile file, IWebHostEnvironment env)
+        {
+            var url = await SavePublicImageAsync(file, env, "banners", AllowedBannerExtensions, AllowedBannerMimeTypes);
+
+            var profile = await GetOrCreateProfileAsync(userId);
+            profile.BannerImageUrl = url;
+            profile.UpdatedAt = DateTime.UtcNow;
 
             await _context.SaveChangesAsync();
             await _roleMasterSync.SyncUserAsync(userId);
@@ -528,6 +564,7 @@ namespace Upstart.Services.Platform
                 Role = RoleNormalizer.Normalize(row.Platform?.RoleName ?? string.Empty),
                 Bio = row.Profile?.Bio,
                 ProfileImageUrl = ToPublicImageUrl(row.Profile?.ProfileImageUrl),
+                BannerImageUrl = ToPublicImageUrl(row.Profile?.BannerImageUrl),
                 IsVerified = verified,
                 VerificationStatus = rejected
                     ? EffectiveVerificationStatus.Rejected
@@ -1057,6 +1094,7 @@ namespace Upstart.Services.Platform
                 bio = profile.Bio,
                 displayPhone = profile.DisplayPhone,
                 profileImageUrl = profile.ProfileImageUrl,
+                bannerImageUrl = profile.BannerImageUrl,
                 cnicDocumentUrl = includeSensitiveDocuments && !string.IsNullOrWhiteSpace(profile.CnicDocumentUrl)
                     ? ToPrivateDocumentApiUrl("front", docOwnerId)
                     : null,
@@ -1185,9 +1223,14 @@ namespace Upstart.Services.Platform
             return map;
         }
 
-        private static async Task<string> SavePublicImageAsync(IFormFile file,IWebHostEnvironment env,string userId)
+        private static async Task<string> SavePublicImageAsync(
+            IFormFile file,
+            IWebHostEnvironment env,
+            string folder,
+            string[] allowedExtensions,
+            string[] allowedMimeTypes)
         {
-            var bytes = await ReadAndValidateUploadAsync(file,MaxImageBytes,AllowedImageExtensions,AllowedImageMimeTypes,requirePdfMagic: false);
+            var bytes = await ReadAndValidateUploadAsync(file, MaxImageBytes, allowedExtensions, allowedMimeTypes, requirePdfMagic: false);
 
             var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
             if (extension is ".jpeg")
@@ -1197,7 +1240,7 @@ namespace Upstart.Services.Platform
 
             var webRoot = string.IsNullOrWhiteSpace(env.WebRootPath) ? Path.Combine(env.ContentRootPath, "wwwroot") : env.WebRootPath;
 
-            var uploadsRoot = Path.GetFullPath(Path.Combine(webRoot, "uploads", "profiles"));
+            var uploadsRoot = Path.GetFullPath(Path.Combine(webRoot, "uploads", folder));
 
             Directory.CreateDirectory(uploadsRoot);
 
@@ -1209,7 +1252,7 @@ namespace Upstart.Services.Platform
             }
 
             await File.WriteAllBytesAsync(absolutePath, bytes);
-            return $"/uploads/profiles/{fileName}";
+            return $"/uploads/{folder}/{fileName}";
         }
 
         private static async Task<string> SavePrivatePdfAsync(IFormFile file,IWebHostEnvironment env,string userId,string purpose)
@@ -1343,6 +1386,11 @@ namespace Upstart.Services.Platform
 
             if (bytes.Length >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50)
                 return extension == ".webp";
+
+            if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38)
+            {
+                return extension == ".gif";
+            }
 
             return false;
         }

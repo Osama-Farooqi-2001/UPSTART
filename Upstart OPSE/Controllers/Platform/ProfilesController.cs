@@ -252,7 +252,59 @@ namespace Upstart.Controllers.Platform
                     success = true,
                     message = "Profile picture updated.",
                     alert = "Profile picture updated.",
-                    profileImageUrl = url
+                    profileImageUrl = url,
+                    profile = await _profileService.GetMyProfileAsync(userId)
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
+        [HttpDelete("me/profile-image")]
+        [HttpDelete("me/avatar")]
+        public async Task<IActionResult> RemoveProfileImage()
+        {
+            try
+            {
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
+                await _profileService.RemoveProfileImageAsync(userId);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Profile picture removed.",
+                    alert = "Profile picture removed.",
+                    profile = await _profileService.GetMyProfileAsync(userId)
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+        }
+
+        // Always writes to the signed-in user's own profile. The request limit leaves room for
+        // multipart overhead so a file at the 5 MB limit is not rejected with 413.
+        [HttpPost("me/banner-image")]
+        [RequestSizeLimit(6 * 1024 * 1024)]
+        public async Task<IActionResult> UploadBannerImage(IFormFile file)
+        {
+            try
+            {
+                var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+
+                var url = await _profileService.UploadBannerImageAsync(userId, file, _env);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Banner updated.",
+                    alert = "Banner updated.",
+                    bannerImageUrl = url,
+                    profile = await _profileService.GetMyProfileAsync(userId)
                 });
             }
             catch (InvalidOperationException ex)

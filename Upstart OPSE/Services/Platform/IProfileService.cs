@@ -6,6 +6,8 @@ namespace Upstart.Services.Platform
         Task<object> GetMyProfileAsync(string userId);
         Task<object> UpdateProfileAsync(string userId, UpdateProfileRequest request);
         Task<string> UploadProfileImageAsync(string userId, IFormFile file, IWebHostEnvironment env);
+        Task RemoveProfileImageAsync(string userId);
+        Task<string> UploadBannerImageAsync(string userId, IFormFile file, IWebHostEnvironment env);
         Task<string> UploadCnicAsync(string userId, IFormFile file, IWebHostEnvironment env, string side = "front");
         Task<string> UploadNtnDocumentAsync(string userId, IFormFile file, IWebHostEnvironment env);
         Task SubmitForVerificationAsync(string userId);

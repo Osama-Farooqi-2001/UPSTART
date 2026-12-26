@@ -116,6 +116,7 @@ namespace Upstart.Services.Platform
                 row.ReviewCount = profile?.ReviewCount ?? 0;
                 row.HourlyRate = profile?.HourlyRate ?? 0;
                 row.ProfileImageUrl = TrimOrNull(profile?.ProfileImageUrl);
+                row.CoverImageUrl = TrimOrNull(profile?.BannerImageUrl) ?? row.CoverImageUrl;
                 row.City = city;
                 row.Country = country ?? row.Country ?? "Pakistan";
                 row.IsActive = user.IsActive;
@@ -153,6 +154,7 @@ namespace Upstart.Services.Platform
                 row.AverageRating = profile?.AverageRating ?? 0;
                 row.ReviewCount = profile?.ReviewCount ?? 0;
                 row.ProfileImageUrl = TrimOrNull(profile?.ProfileImageUrl);
+                row.CoverImageUrl = TrimOrNull(profile?.BannerImageUrl) ?? row.CoverImageUrl;
                 row.City = city;
                 row.Country = country ?? row.Country ?? "Pakistan";
                 row.IsActive = user.IsActive;
@@ -189,6 +191,7 @@ namespace Upstart.Services.Platform
                 row.AverageRating = profile?.AverageRating ?? 0;
                 row.ReviewCount = profile?.ReviewCount ?? 0;
                 row.ProfileImageUrl = TrimOrNull(profile?.ProfileImageUrl);
+                row.CoverImageUrl = TrimOrNull(profile?.BannerImageUrl) ?? row.CoverImageUrl;
                 row.City = city;
                 row.Country = country ?? row.Country ?? "Pakistan";
                 row.IsActive = user.IsActive;
@@ -225,6 +228,7 @@ namespace Upstart.Services.Platform
                 row.AverageRating = profile?.AverageRating ?? 0;
                 row.ReviewCount = profile?.ReviewCount ?? 0;
                 row.ProfileImageUrl = TrimOrNull(profile?.ProfileImageUrl);
+                row.CoverImageUrl = TrimOrNull(profile?.BannerImageUrl) ?? row.CoverImageUrl;
                 row.City = city;
                 row.Country = country ?? row.Country ?? "Pakistan";
                 row.IsActive = user.IsActive;

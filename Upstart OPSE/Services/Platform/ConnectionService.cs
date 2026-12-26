@@ -328,6 +328,69 @@ namespace Upstart.Services.Platform
             return await MapConnectionAsync(connection, actorUserId);
         }
 
+        public async Task<ConnectionDto> RevokeAsync(string actorUserId, int connectionId)
+        {
+            var connection = await LoadMutableAsync(connectionId);
+
+            // Check membership first so outsiders cannot learn a connection's state.
+            if (!string.Equals(connection.RequesterUserId, actorUserId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(connection.TargetUserId, actorUserId, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new UnauthorizedAccessException("Only a connection participant can revoke it.");
+            }
+
+            if (!string.Equals(connection.Status, ConnectionStatuses.Accepted, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Only an accepted connection can be revoked.");
+            }
+
+            var now = DateTime.UtcNow;
+            connection.Status = ConnectionStatuses.Cancelled;
+            connection.CancelledAt = now;
+            connection.UpdatedAt = now;
+
+            await _context.SaveChangesAsync();
+
+            return await MapConnectionAsync(connection, actorUserId);
+        }
+
+        public async Task<List<ConnectionStatusDto>> GetRelationshipStatusesAsync(string actorUserId, IEnumerable<string> otherUserIds)
+        {
+            var ids = otherUserIds
+                .Select(id => (id ?? string.Empty).Trim())
+                .Where(id => id.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var rows = await _context.UserConnections.AsNoTracking()
+                .Where(c =>
+                    (c.RequesterUserId == actorUserId && ids.Contains(c.TargetUserId))
+                    || (c.TargetUserId == actorUserId && ids.Contains(c.RequesterUserId)))
+                .OrderByDescending(c => c.UpdatedAt).ThenByDescending(c => c.Id)
+                .ToListAsync();
+
+            // Rows are newest first, so the first one seen per peer is the current relationship.
+            var latestByPeer = new Dictionary<string, UserConnection>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows)
+            {
+                var peerId = string.Equals(row.RequesterUserId, actorUserId, StringComparison.OrdinalIgnoreCase)
+                    ? row.TargetUserId
+                    : row.RequesterUserId;
+                latestByPeer.TryAdd(peerId, row);
+            }
+
+            return ids.Select(id =>
+            {
+                var connection = latestByPeer.GetValueOrDefault(id);
+                return new ConnectionStatusDto
+                {
+                    OtherUserId = id,
+                    ConnectionStatus = ToRelationshipLabel(connection, actorUserId),
+                    ConnectionId = connection?.Id
+                };
+            }).ToList();
+        }
+
         public async Task<ConnectionStatusDto> GetRelationshipStatusAsync(string actorUserId, string otherUserId)
         {
             var other = (otherUserId ?? string.Empty).Trim();

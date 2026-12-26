@@ -19,6 +19,10 @@ namespace Upstart.Entities
         [MaxLength(500)]
         public string? ProfileImageUrl { get; set; }
 
+        /// <summary>Public cover photo URL under /uploads/banners.</summary>
+        [MaxLength(500)]
+        public string? BannerImageUrl { get; set; }
+
         /// <summary>CNIC front image/document URL under /uploads/documents.</summary>
         [MaxLength(500)]
         public string? CnicDocumentUrl { get; set; }
